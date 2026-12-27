@@ -10,18 +10,15 @@ class EHWheelSpeedControllerForReadPage extends StatelessWidget {
   final ScrollOffsetController scrollOffsetController;
   final bool stopScrollWhenCtrlPressed;
 
-  /// Called instead of the free pixel scroll when provided: the wheel acts as
-  /// NeeView `NextScrollPage`/`PrevScrollPage` (user `UserSetting.json` binds
-  /// WheelDown/WheelUp to them), scrolling 0.9 viewport per wheel event and
-  /// turning the page at the list boundary.
-  final void Function(bool next)? onWheelScrollPage;
+  /// Called before scrolling, [next] is true if scrolling towards the end of the list
+  final void Function(bool next)? onWheelScroll;
 
   const EHWheelSpeedControllerForReadPage({
     Key? key,
     required this.child,
     required this.scrollOffsetController,
     required this.stopScrollWhenCtrlPressed,
-    this.onWheelScrollPage,
+    this.onWheelScroll,
   }) : super(key: key);
 
   @override
@@ -39,18 +36,11 @@ class EHWheelSpeedControllerForReadPage extends StatelessWidget {
             }
           }
 
-          if (onWheelScrollPage != null) {
-            if (event.scrollDelta.dy == 0) {
-              return;
-            }
-            GestureBinding.instance.pointerSignalResolver.resolve(event);
-            onWheelScrollPage!(event.scrollDelta.dy > 0);
-            return;
-          }
-
           final double delta = event.scrollDelta.dy * mouseSetting.wheelScrollSpeed.value;
 
           if (delta != 0.0) {
+            onWheelScroll?.call(delta > 0);
+
             GestureBinding.instance.pointerSignalResolver.resolve(event);
 
             GestureBinding.instance.pointerSignalResolver.register(

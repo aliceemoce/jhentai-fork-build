@@ -9,10 +9,12 @@ mixin ListLayoutLogicMixin on BaseLayoutLogic {
 
   List<ItemPosition> getCurrentVisibleItems();
 
-  /// User NeeView binds WheelDown/WheelUp to NextScrollPage/PrevScrollPage:
-  /// the wheel scrolls by the same 0.9-viewport NScroll step as Space /
-  /// Shift+Space and turns the page at the end of the list.
-  void onWheelScrollPage(bool next) => next ? scrollDown() : scrollUp();
+  /// Mouse wheel scrolls the list directly rather than turns page, so tell read page when it can't scroll further
+  void onWheelScroll(bool next) {
+    if (isAtBoundary(next)) {
+      readPageLogic.handleTurnPageBeyondBoundary(next);
+    }
+  }
 
   /// Whether the list can't be scrolled further to the end if [next] is true, or to the start otherwise
   bool isAtBoundary(bool next) {

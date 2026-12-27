@@ -21,30 +21,25 @@ void main() {
       expect(computeNeeViewScrollStep(remaining: 300, viewport: 1000), 300);
     });
 
-    test('0.9 screen (user NeeView ScrollPage Scroll=0.9) scrolls the whole remainder', () {
-      // 500 / 900 + 0.9 = 1.455 -> n = 1
-      expect(neeViewScrollRate, 0.9);
+    test('half a screen scrolls the whole remainder', () {
+      // 500 / 500 + 0.9 = 1.9 -> n = 1
+      expect(neeViewScrollRate, 0.5);
       expect(computeNeeViewScrollStep(remaining: 500, viewport: 1000), 500);
     });
 
-    test('less than two 0.9-screen steps: scroll the whole remainder', () {
-      // 950 / 900 + 0.9 = 1.955 -> n = 1 -> whole remainder
-      expect(computeNeeViewScrollStep(remaining: 950, viewport: 1000), 950);
+    test('less than two 0.5-screen steps: scroll the whole remainder', () {
+      // 950 / 500 + 0.9 = 2.8 -> n = 2 -> 475
+      expect(computeNeeViewScrollStep(remaining: 950, viewport: 1000), 475);
     });
 
-    test('1.5 screens splits into two even steps', () {
-      // 1500 / 900 + 0.9 = 2.566 -> n = 2 -> 750
-      expect(computeNeeViewScrollStep(remaining: 1500, viewport: 1000), 750);
-    });
-
-    test('one full screen splits into two 0.5-screen steps', () {
-      // 1000 / 900 + 0.9 = 2.011 -> n = 2
+    test('one full screen splits into two even 0.5-screen steps', () {
+      // 1000 / 500 + 0.9 = 2.9 -> n = 2
       expect(computeNeeViewScrollStep(remaining: 1000, viewport: 1000), 500);
     });
 
-    test('1.9 screens splits into three even steps', () {
-      // 1900 / 900 + 0.9 = 3.011 -> n = 3
-      expect(computeNeeViewScrollStep(remaining: 1900, viewport: 1000), closeTo(1900 / 3, 0.0001));
+    test('1.9 screens splits into four even steps', () {
+      // 1900 / 500 + 0.9 = 4.7 -> n = 4
+      expect(computeNeeViewScrollStep(remaining: 1900, viewport: 1000), closeTo(1900 / 4, 0.0001));
     });
 
     test('unattached/invalid viewport falls back to the whole remainder', () {
@@ -108,13 +103,13 @@ void main() {
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.space)), isNot(ReadAction.toggleMenu));
     });
 
-    test('Down/Up jump books like the user NextValidBook/PrevValidBook scripts, Ctrl+Down/Up also switch books, Left/Right turn pages, Ctrl+Left/Right go to last/first page', () {
-      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.nextBook);
-      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp)), ReadAction.prevBook);
+    test('Down/Up scroll like Space, Ctrl+Down/Up jump books, Left/Right turn pages, Ctrl+Left/Right go to last/first page', () {
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.scrollDown);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp)), ReadAction.scrollUp);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown, KeyCombo.ctrlMask)), ReadAction.nextBook);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp, KeyCombo.ctrlMask)), ReadAction.prevBook);
-      expect(setting.bindingsFor(ReadAction.scrollDown)[1], isNull);
-      expect(setting.bindingsFor(ReadAction.scrollUp)[1], isNull);
+      expect(setting.bindingsFor(ReadAction.scrollDown)[1], ReadActionBinding.keyboard(LogicalKeyboardKey.arrowDown.keyId));
+      expect(setting.bindingsFor(ReadAction.scrollUp)[1], ReadActionBinding.keyboard(LogicalKeyboardKey.arrowUp.keyId));
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowLeft)), ReadAction.toLeft);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowRight)), ReadAction.toRight);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowRight, KeyCombo.ctrlMask)), ReadAction.toFirstPage);
@@ -145,8 +140,8 @@ void main() {
       expect(calls, [
         'scrollDown',
         'scrollUp',
-        'nextBook',
-        'prevBook',
+        'scrollDown',
+        'scrollUp',
         'nextBook',
         'prevBook',
         'toFirstPage',
@@ -173,7 +168,7 @@ void main() {
         ReadAction.toNext,
       );
       // Defaults for the new actions survive a v2 round trip.
-      expect(restored.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.nextBook);
+      expect(restored.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.scrollDown);
     });
 
     test('v1 config: legacy Space -> toggleMenu is migrated away, custom bindings kept', () {
@@ -200,7 +195,7 @@ void main() {
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.pageUp)), ReadAction.toPrev);
       // Actions missing from the old config get the new defaults.
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.space, KeyCombo.shiftMask)), ReadAction.scrollUp);
-      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.nextBook);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.scrollDown);
     });
 
     test('v2 config: default Down/Up nextBook/prevBook migrate to scrollDown/scrollUp', () {
@@ -226,17 +221,16 @@ void main() {
 
       setting.applyBeanConfig(v2);
 
-      // v2 -> v3 moves Down/Up to scrolling, then v3 -> v4 restores the user's
-      // NeeView layout: Space/Shift+Space scroll, Down/Up (+Ctrl+Down/Up) switch books.
+      // v2 -> v3 moves Down/Up to scrolling and book switching to Ctrl+Down/Up.
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.space)), ReadAction.scrollDown);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.space, KeyCombo.shiftMask)), ReadAction.scrollUp);
-      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.nextBook);
-      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp)), ReadAction.prevBook);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.scrollDown);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp)), ReadAction.scrollUp);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown, KeyCombo.ctrlMask)), ReadAction.nextBook);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp, KeyCombo.ctrlMask)), ReadAction.prevBook);
     });
 
-    test('v3 config: default Down/Up scroll and Ctrl+Down/Up books migrate to user NeeView settings', () {
+    test('v3 config: keeps Space/Down scroll and Shift+Space/Up scroll, Ctrl+Down/Up books', () {
       final String v3 = jsonEncode({
         'version': 3,
         'scrollDown': [
@@ -261,11 +255,63 @@ void main() {
 
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.space)), ReadAction.scrollDown);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.space, KeyCombo.shiftMask)), ReadAction.scrollUp);
-      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.nextBook);
-      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp)), ReadAction.prevBook);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.scrollDown);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp)), ReadAction.scrollUp);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown, KeyCombo.ctrlMask)), ReadAction.nextBook);
       expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp, KeyCombo.ctrlMask)), ReadAction.prevBook);
-      expect(setting.bindingsFor(ReadAction.scrollDown)[1], isNull);
+      expect(setting.bindingsFor(ReadAction.scrollDown)[1], ReadActionBinding.keyboard(LogicalKeyboardKey.arrowDown.keyId));
+    });
+
+    test('v4 config: default Down/Up book switch migrates back to the user 0.5-screen scroll layout', () {
+      final String v4 = jsonEncode({
+        'version': 4,
+        'scrollDown': [
+          {'type': 'keyboard', 'keyId': LogicalKeyboardKey.space.keyId},
+          null,
+        ],
+        'scrollUp': [
+          {'type': 'keyboard', 'keyId': LogicalKeyboardKey.space.keyId, 'modifiers': KeyCombo.shiftMask},
+          null,
+        ],
+        'nextBook': [
+          {'type': 'keyboard', 'keyId': LogicalKeyboardKey.arrowDown.keyId},
+          {'type': 'keyboard', 'keyId': LogicalKeyboardKey.arrowDown.keyId, 'modifiers': KeyCombo.ctrlMask},
+        ],
+        'prevBook': [
+          {'type': 'keyboard', 'keyId': LogicalKeyboardKey.arrowUp.keyId},
+          {'type': 'keyboard', 'keyId': LogicalKeyboardKey.arrowUp.keyId, 'modifiers': KeyCombo.ctrlMask},
+        ],
+      });
+
+      setting.applyBeanConfig(v4);
+
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.space)), ReadAction.scrollDown);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), ReadAction.scrollDown);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.space, KeyCombo.shiftMask)), ReadAction.scrollUp);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp)), ReadAction.scrollUp);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown, KeyCombo.ctrlMask)), ReadAction.nextBook);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowUp, KeyCombo.ctrlMask)), ReadAction.prevBook);
+      expect(setting.bindingsFor(ReadAction.nextBook)[1], isNull);
+    });
+
+    test('v4 config: customized bindings are preserved', () {
+      final String v4 = jsonEncode({
+        'version': 4,
+        'scrollDown': [
+          {'type': 'keyboard', 'keyId': LogicalKeyboardKey.keyD.keyId},
+          null,
+        ],
+        'nextBook': [
+          {'type': 'keyboard', 'keyId': LogicalKeyboardKey.keyK.keyId},
+          null,
+        ],
+      });
+
+      setting.applyBeanConfig(v4);
+
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.keyD)), ReadAction.scrollDown);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.keyK)), ReadAction.nextBook);
+      expect(setting.resolveActionForKeyCombo(const KeyCombo(LogicalKeyboardKey.arrowDown)), isNull);
     });
 
     test('v3 config: customized bindings are preserved', () {

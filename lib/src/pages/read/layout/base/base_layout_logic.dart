@@ -85,11 +85,11 @@ abstract class BaseLayoutLogic extends GetxController with GetTickerProviderStat
   /// to next image or screen
   void toNext();
 
-  /// NeeView `NextScrollPage`: scroll down 0.9 viewport, fall back to next page
+  /// NeeView `NextScrollPage`: scroll down 0.5 viewport, fall back to next page
   /// at the bottom. Paged layouts have no extra scroll room so they turn page.
   void scrollDown() => toNext();
 
-  /// NeeView `PrevScrollPage`: scroll up 0.9 viewport, fall back to previous page
+  /// NeeView `PrevScrollPage`: scroll up 0.5 viewport, fall back to previous page
   /// at the top. Paged layouts have no extra scroll room so they turn page.
   void scrollUp() => toPrev();
 
@@ -136,13 +136,10 @@ abstract class BaseLayoutLogic extends GetxController with GetTickerProviderStat
       return;
     }
 
-    /// User NeeView binds WheelDown/WheelUp to NextScrollPage/PrevScrollPage
-    /// (0.9 viewport scroll, then page at the edge). Paged layouts have no
-    /// scroll room, so this turns the page like before.
     if (value.scrollDelta.dy > 0) {
-      scrollDown();
+      toNext();
     } else if (value.scrollDelta.dy < 0) {
-      scrollUp();
+      toPrev();
     }
   }
 

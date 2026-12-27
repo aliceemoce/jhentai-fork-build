@@ -143,12 +143,11 @@ class KeyboardShortcutSetting with JHLifeCircleBeanWithConfigStorage implements 
   /// - v2: NeeView-style Space/Shift+Space scroll, Down/Up jump between books.
   /// - v3: Down/Up scroll the page like Space/Shift+Space; next/prev book move
   ///   to Ctrl+Down/Ctrl+Up so plain arrow keys always move the view.
-  /// - v4: mirrors the user's own NeeView `UserSetting.json` + scripts:
-  ///   Space/Shift+Space scroll 0.9 viewport (`NextScrollPage`/`PrevScrollPage`,
-  ///   wheel does the same), Down/Up jump between readable books
-  ///   (`NextValidBook`/`PrevValidBook`); Ctrl+Down/Ctrl+Up stay as extra
-  ///   book-switch slots.
-  static const int configVersion = 4;
+  /// - v4: temporary experiment mirroring the user's NeeView 0.9 scroll + Down/Up
+  ///   book switch; user rejected it because it replaced the 0.5 screen step.
+  /// - v5: restore the user's v3 bindings (Space/Down scroll, Shift+Space/Up
+  ///   scroll, Ctrl+Down/Ctrl+Up switch book); v4 defaults are migrated back.
+  static const int configVersion = 5;
 
   static final Map<ReadAction, List<ReadActionBinding?>> _defaults = {
     ReadAction.toNext: [ReadActionBinding.keyboard(LogicalKeyboardKey.pageDown.keyId), null],
@@ -157,28 +156,24 @@ class KeyboardShortcutSetting with JHLifeCircleBeanWithConfigStorage implements 
     ReadAction.toRight: [ReadActionBinding.keyboard(LogicalKeyboardKey.arrowRight.keyId), null],
     ReadAction.back: [ReadActionBinding.keyboard(LogicalKeyboardKey.escape.keyId), null],
 
-    /// Space is NeeView's scroll-down key (`NextScrollPage`); the menu can still
-    /// be opened by the center tap zone or by assigning a key here.
+    /// Space is now NeeView's scroll-down key; the menu can still be opened by
+    /// the center tap zone or by assigning a key here.
     ReadAction.toggleMenu: [null, null],
     ReadAction.toggleFirstPageAlone: [ReadActionBinding.keyboard(LogicalKeyboardKey.keyM.keyId), null],
     ReadAction.toggleFullScreen: [ReadActionBinding.keyboard(LogicalKeyboardKey.f11.keyId), null],
 
-    /// User NeeView: `NextScrollPage`/`PrevScrollPage` = Space / Shift+Space /
-    /// WheelDown / WheelUp (wheel is dispatched separately).
-    ReadAction.scrollDown: [ReadActionBinding.keyboard(LogicalKeyboardKey.space.keyId), null],
-    ReadAction.scrollUp: [ReadActionBinding.keyboard(LogicalKeyboardKey.space.keyId, KeyCombo.shiftMask), null],
-
-    /// User NeeView: `NextValidBook`/`PrevValidBook` scripts are bound to
-    /// Down/Up (built-in NextBook/PrevBook are cleared there). Keep
-    /// Ctrl+Down/Ctrl+Up as second slots so book switching is still reachable.
-    ReadAction.nextBook: [
+    /// Space/Shift+Space scroll 0.5 screen (user request); Down/Up scroll the
+    /// page as well, next/prev book lives on Ctrl+Down/Ctrl+Up.
+    ReadAction.scrollDown: [
+      ReadActionBinding.keyboard(LogicalKeyboardKey.space.keyId),
       ReadActionBinding.keyboard(LogicalKeyboardKey.arrowDown.keyId),
-      ReadActionBinding.keyboard(LogicalKeyboardKey.arrowDown.keyId, KeyCombo.ctrlMask),
     ],
-    ReadAction.prevBook: [
+    ReadAction.scrollUp: [
+      ReadActionBinding.keyboard(LogicalKeyboardKey.space.keyId, KeyCombo.shiftMask),
       ReadActionBinding.keyboard(LogicalKeyboardKey.arrowUp.keyId),
-      ReadActionBinding.keyboard(LogicalKeyboardKey.arrowUp.keyId, KeyCombo.ctrlMask),
     ],
+    ReadAction.nextBook: [ReadActionBinding.keyboard(LogicalKeyboardKey.arrowDown.keyId, KeyCombo.ctrlMask), null],
+    ReadAction.prevBook: [ReadActionBinding.keyboard(LogicalKeyboardKey.arrowUp.keyId, KeyCombo.ctrlMask), null],
     ReadAction.toFirstPage: [ReadActionBinding.keyboard(LogicalKeyboardKey.arrowRight.keyId, KeyCombo.ctrlMask), null],
     ReadAction.toLastPage: [ReadActionBinding.keyboard(LogicalKeyboardKey.arrowLeft.keyId, KeyCombo.ctrlMask), null],
   };
@@ -227,8 +222,8 @@ class KeyboardShortcutSetting with JHLifeCircleBeanWithConfigStorage implements 
       if (version < 3) {
         _migrateFromV2();
       }
-      if (version < 4) {
-        _migrateFromV3();
+      if (version == 4) {
+        _migrateFromV4();
       }
     } catch (e) {
       log.error('Failed to parse keyboard shortcut settings, reset to default', e);
@@ -279,13 +274,11 @@ class KeyboardShortcutSetting with JHLifeCircleBeanWithConfigStorage implements 
     }
   }
 
-  /// v3 moved book switching to Ctrl+Down/Ctrl+Up and added Down/Up as second
-  /// scroll slots. The user's own NeeView setup binds Space/Shift+Space (and
-  /// wheel) to `NextScrollPage`/`PrevScrollPage` and Down/Up to
-  /// `NextValidBook`/`PrevValidBook`, so restore untouched v3 defaults to v4
-  /// and keep Down/Up as book switch (plus the v3 Ctrl+Down/Ctrl+Up slots).
-  /// Customized bindings are preserved as-is.
-  void _migrateFromV3() {
+  /// v4 replaced the user's v3 layout (Space/Down scroll, Shift+Space/Up
+  /// scroll, Ctrl+Down/Ctrl+Up switch book) with Space/Shift+Space scroll and
+  /// Down/Up book switch. The user rejected that change, so restore untouched
+  /// v4 defaults back to the v3 layout. Customized bindings are preserved.
+  void _migrateFromV4() {
     final ReadActionBinding space = ReadActionBinding.keyboard(LogicalKeyboardKey.space.keyId);
     final ReadActionBinding shiftSpace = ReadActionBinding.keyboard(LogicalKeyboardKey.space.keyId, KeyCombo.shiftMask);
     final ReadActionBinding arrowDown = ReadActionBinding.keyboard(LogicalKeyboardKey.arrowDown.keyId);
@@ -293,17 +286,17 @@ class KeyboardShortcutSetting with JHLifeCircleBeanWithConfigStorage implements 
     final ReadActionBinding ctrlDown = ReadActionBinding.keyboard(LogicalKeyboardKey.arrowDown.keyId, KeyCombo.ctrlMask);
     final ReadActionBinding ctrlUp = ReadActionBinding.keyboard(LogicalKeyboardKey.arrowUp.keyId, KeyCombo.ctrlMask);
 
-    if (_matchesBindings(bindings[ReadAction.scrollDown], [space, arrowDown])) {
-      bindings[ReadAction.scrollDown] = [space, null];
+    if (_matchesBindings(bindings[ReadAction.scrollDown], [space, null])) {
+      bindings[ReadAction.scrollDown] = [space, arrowDown];
     }
-    if (_matchesBindings(bindings[ReadAction.scrollUp], [shiftSpace, arrowUp])) {
-      bindings[ReadAction.scrollUp] = [shiftSpace, null];
+    if (_matchesBindings(bindings[ReadAction.scrollUp], [shiftSpace, null])) {
+      bindings[ReadAction.scrollUp] = [shiftSpace, arrowUp];
     }
-    if (_matchesBindings(bindings[ReadAction.nextBook], [ctrlDown, null])) {
-      bindings[ReadAction.nextBook] = [arrowDown, ctrlDown];
+    if (_matchesBindings(bindings[ReadAction.nextBook], [arrowDown, ctrlDown])) {
+      bindings[ReadAction.nextBook] = [ctrlDown, null];
     }
-    if (_matchesBindings(bindings[ReadAction.prevBook], [ctrlUp, null])) {
-      bindings[ReadAction.prevBook] = [arrowUp, ctrlUp];
+    if (_matchesBindings(bindings[ReadAction.prevBook], [arrowUp, ctrlUp])) {
+      bindings[ReadAction.prevBook] = [ctrlUp, null];
     }
   }
 

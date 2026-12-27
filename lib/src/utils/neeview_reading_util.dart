@@ -4,14 +4,9 @@ import 'dart:math';
 /// NeeView-compatible reading helpers ported from the local NeeView setup
 /// (`neeview-scripts/Scripts/NextValidBook.nvjs` + NeeView `NScroll.cs`).
 
-/// Scroll page ratio used by JHenTai's Space / Shift+Space and mouse wheel
-/// (NeeView `NextScrollPage` / `PrevScrollPage`).
-///
-/// Mirrors the user's own NeeView setting
-/// (`%LOCALAPPDATA%\NeeLaboratory\NeeView\UserSetting.json` →
-/// `Commands.PrevScrollPage.Parameter` shared with `NextScrollPage`):
-/// `ScrollType=Vertical`, `Scroll=0.9`, `PagesAsOne=true`, `EndMargin=10`.
-const double neeViewScrollRate = 0.9;
+/// Scroll page ratio used by JHenTai's Space / Shift+Space (user request:
+/// 0.5 screen per press; NeeView's own default was 0.9).
+const double neeViewScrollRate = 0.5;
 
 /// NeeView `EndMargin` (px): remaining scroll smaller than this counts as "at
 /// the end" and turns the page instead of scrolling.

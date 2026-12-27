@@ -109,15 +109,13 @@ class VerticalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixin 
     }
   }
 
-  /// NeeView `NextScrollPage` (Space / WheelDown): scroll down 0.9 viewport
-  /// (user NeeView `ScrollPage` parameter `Scroll=0.9, Vertical, PagesAsOne`);
-  /// when the list is already at the bottom, fall back to [toNext] like
-  /// MoveToNextFrame.
+  /// NeeView `NextScrollPage` (Space): scroll down 0.5 viewport; when the list
+  /// is already at the bottom, fall back to [toNext] like MoveToNextFrame.
   @override
   void scrollDown() => _scrollScreenByNeeView(true);
 
-  /// NeeView `PrevScrollPage` (Shift+Space / WheelUp): scroll up 0.9 viewport;
-  /// when the list is already at the top, fall back to [toPrev].
+  /// NeeView `PrevScrollPage` (Shift+Space): scroll up 0.5 viewport; when the
+  /// list is already at the top, fall back to [toPrev].
   @override
   void scrollUp() => _scrollScreenByNeeView(false);
 

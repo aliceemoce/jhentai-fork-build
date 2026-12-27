@@ -1163,16 +1163,8 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
   /// image-less candidates (see read_page_info_util.dart).
   Future<void> jumpToAdjacentGallery(bool next) async {
     final AdjacentGalleryFinder? finder = state.readPageInfo.adjacentGalleryFinder;
-    if (finder == null) {
-      /// Modes without neighbouring books (e.g. online reading) have no
-      /// NextValidBook/PrevValidBook target. Fall back to NeeView's
-      /// NextScrollPage/PrevScrollPage so Down/Up never silently do nothing.
-      log.info('jumpToAdjacentGallery fallback to scroll: no adjacent gallery finder for mode=${state.readPageInfo.mode}');
-      next ? layoutLogic.scrollDown() : layoutLogic.scrollUp();
-      return;
-    }
-    if (switchGalleryHandler == null) {
-      log.info('jumpToAdjacentGallery ignored: no switchGalleryHandler for mode=${state.readPageInfo.mode}');
+    if (finder == null || switchGalleryHandler == null) {
+      log.info('jumpToAdjacentGallery ignored: no adjacent gallery finder for mode=${state.readPageInfo.mode}');
       toast('switchGalleryFailed'.tr);
       return;
     }
