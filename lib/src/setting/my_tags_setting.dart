@@ -163,6 +163,10 @@ class MyTagsSetting with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean 
     );
   }
 
+  /// 账号页（`/mytags`）带 E 站登录 Cookie 请求原站/已启用通用反代。出口 IP 被
+  /// E 站限流封禁（ban 页）或 EX 站 Sad Panda 时，由 [EHRequest.requestMyTagsPage]
+  /// 内部切换到经真实站点验证可用的代理池出口后重试；全部失败则抛回给调用方，
+  /// 本地已同步的 `site_hidden_sync/*` 规则保持不动。
   Future<void> refreshOnlineTagSets(int tagSetNo) async {
     if (!userSetting.hasLoggedIn()) {
       return;

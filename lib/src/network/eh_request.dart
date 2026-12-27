@@ -1217,12 +1217,35 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     return _parseResponse(response, parser);
   }
 
-  Future<T> requestMyTagsPage<T>({int tagSetNo = 1, required HtmlParser<T> parser}) async {
-    Response response = await _getWithErrorHandler(
-      EHConsts.EMyTags,
-      queryParameters: {'tagset': tagSetNo},
-    );
-    return _parseResponse(response, parser);
+  /// 账号标签接口（`/mytags`）带 E 站登录 Cookie 请求原站/已启用通用反代。出口 IP
+  /// 被 E 站限流封禁（ban 页）或 EX 站 Sad Panda 时，切到经真实站点验证可用的
+  /// 代理池出口后重试（最多 15 次）；全部失败则抛回给调用方处理。
+  Future<T> _withSiteIpBanRecovery<T>(Future<T> Function() action, {String tag = 'myTags'}) async {
+    int banRetries = 0;
+    while (true) {
+      try {
+        return await action();
+      } on EHSiteException catch (e) {
+        if ((e.type == EHSiteExceptionType.banned || e.type == EHSiteExceptionType.blankBody) &&
+            banRetries < 15 &&
+            await switchNodeOnSiteIpBan(e, tag: tag)) {
+          banRetries++;
+          log.warning('$tag: site IP ban/Sad Panda, switched exit and retry ($banRetries)');
+          continue;
+        }
+        rethrow;
+      }
+    }
+  }
+
+  Future<T> requestMyTagsPage<T>({int tagSetNo = 1, required HtmlParser<T> parser}) {
+    return _withSiteIpBanRecovery(() async {
+      Response response = await _getWithErrorHandler(
+        EHConsts.EMyTags,
+        queryParameters: {'tagset': tagSetNo},
+      );
+      return _parseResponse(response, parser);
+    }, tag: 'myTags');
   }
 
   Future<T> requestStatPage<T>({required int gid, required String token, required HtmlParser<T> parser}) async {
@@ -1241,65 +1264,69 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     required bool hidden,
     int tagSetNo = 1,
     HtmlParser<T>? parser,
-  }) async {
-    Map<String, dynamic> data = {
-      'usertag_action': "add",
-      'tagname_new': tag,
-      'tagcolor_new': tagColor ?? "",
-      'usertag_target': 0,
-      'tagweight_new': tagWeight,
-    };
+  }) {
+    return _withSiteIpBanRecovery(() async {
+      Map<String, dynamic> data = {
+        'usertag_action': "add",
+        'tagname_new': tag,
+        'tagcolor_new': tagColor ?? "",
+        'usertag_target': 0,
+        'tagweight_new': tagWeight,
+      };
 
-    if (hidden) {
-      data['taghide_new'] = 'on';
-    }
-    if (watch) {
-      data['tagwatch_new'] = 'on';
-    }
-
-    Response response;
-    try {
-      response = await _postWithErrorHandler(
-        EHConsts.EMyTags,
-        options: Options(contentType: Headers.formUrlEncodedContentType),
-        queryParameters: {'tagset': tagSetNo},
-        data: data,
-      );
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 302) {
-        response = e.response!;
-      } else {
-        rethrow;
+      if (hidden) {
+        data['taghide_new'] = 'on';
       }
-    }
+      if (watch) {
+        data['tagwatch_new'] = 'on';
+      }
 
-    return _parseResponse(response, parser);
+      Response response;
+      try {
+        response = await _postWithErrorHandler(
+          EHConsts.EMyTags,
+          options: Options(contentType: Headers.formUrlEncodedContentType),
+          queryParameters: {'tagset': tagSetNo},
+          data: data,
+        );
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 302) {
+          response = e.response!;
+        } else {
+          rethrow;
+        }
+      }
+
+      return _parseResponse(response, parser);
+    }, tag: 'myTags');
   }
 
-  Future<T> requestDeleteWatchedTag<T>({required int watchedTagId, int tagSetNo = 1, HtmlParser<T>? parser}) async {
-    Response response;
-    try {
-      response = await _postWithErrorHandler(
-        EHConsts.EMyTags,
-        options: Options(contentType: Headers.formUrlEncodedContentType),
-        queryParameters: {'tagset': tagSetNo},
-        data: {
-          'usertag_action': 'mass',
-          'tagname_new': '',
-          'tagcolor_new': '',
-          'usertag_target': 0,
-          'tagweight_new': 10,
-          'modify_usertags[]': watchedTagId,
-        },
-      );
-    } on DioException catch (e) {
-      if (e.response?.statusCode != 302) {
-        rethrow;
+  Future<T> requestDeleteWatchedTag<T>({required int watchedTagId, int tagSetNo = 1, HtmlParser<T>? parser}) {
+    return _withSiteIpBanRecovery(() async {
+      Response response;
+      try {
+        response = await _postWithErrorHandler(
+          EHConsts.EMyTags,
+          options: Options(contentType: Headers.formUrlEncodedContentType),
+          queryParameters: {'tagset': tagSetNo},
+          data: {
+            'usertag_action': 'mass',
+            'tagname_new': '',
+            'tagcolor_new': '',
+            'usertag_target': 0,
+            'tagweight_new': 10,
+            'modify_usertags[]': watchedTagId,
+          },
+        );
+      } on DioException catch (e) {
+        if (e.response?.statusCode != 302) {
+          rethrow;
+        }
+        response = e.response!;
       }
-      response = e.response!;
-    }
 
-    return _parseResponse(response, parser);
+      return _parseResponse(response, parser);
+    }, tag: 'myTags');
   }
 
   Future<T> requestUpdateTagSet<T>({
@@ -1307,28 +1334,30 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     required bool enable,
     required String? color,
     HtmlParser<T>? parser,
-  }) async {
-    Response response;
-    try {
-      response = await _postWithErrorHandler(
-        EHConsts.EMyTags,
-        options: Options(contentType: Headers.formUrlEncodedContentType),
-        queryParameters: {'tagset': tagSetNo},
-        data: {
-          'tagset_action': 'update',
-          'tagset_name': '',
-          if (enable) 'tagset_enable': 'on',
-          'tagset_color': color ?? '',
-        },
-      );
-    } on DioException catch (e) {
-      if (e.response?.statusCode != 302) {
-        rethrow;
+  }) {
+    return _withSiteIpBanRecovery(() async {
+      Response response;
+      try {
+        response = await _postWithErrorHandler(
+          EHConsts.EMyTags,
+          options: Options(contentType: Headers.formUrlEncodedContentType),
+          queryParameters: {'tagset': tagSetNo},
+          data: {
+            'tagset_action': 'update',
+            'tagset_name': '',
+            if (enable) 'tagset_enable': 'on',
+            'tagset_color': color ?? '',
+          },
+        );
+      } on DioException catch (e) {
+        if (e.response?.statusCode != 302) {
+          rethrow;
+        }
+        response = e.response!;
       }
-      response = e.response!;
-    }
 
-    return _parseResponse(response, parser);
+      return _parseResponse(response, parser);
+    }, tag: 'myTags');
   }
 
   Future<T> requestUpdateWatchedTag<T>({
