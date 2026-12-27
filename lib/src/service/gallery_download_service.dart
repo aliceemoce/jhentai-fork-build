@@ -29,7 +29,6 @@ import 'package:jhentai/src/model/gallery_url.dart';
 import 'package:jhentai/src/model/jh_response/fetch_image_hashes_vo.dart';
 import 'package:jhentai/src/model/jh_response/jh_response.dart';
 import 'package:jhentai/src/service/gallery_title_service.dart';
-import 'package:jhentai/src/service/google_drive_auth_service.dart';
 import 'package:jhentai/src/service/google_drive_upload_service.dart';
 import 'package:jhentai/src/setting/google_drive_setting.dart';
 import 'package:jhentai/src/setting/bt_download_setting.dart';
@@ -39,7 +38,6 @@ import 'package:jhentai/src/service/bt_download_service.dart';
 import 'package:jhentai/src/network/jh_request.dart';
 import 'package:jhentai/src/service/clash_bridge_service.dart';
 import 'package:jhentai/src/service/local_config_service.dart';
-import 'package:jhentai/src/service/image_disk_cache_service.dart';
 import 'package:jhentai/src/service/mirror_download_service.dart';
 import 'package:jhentai/src/service/super_resolution_service.dart';
 import 'package:jhentai/src/setting/download_setting.dart';
@@ -49,6 +47,7 @@ import 'package:jhentai/src/setting/user_setting.dart';
 import 'package:jhentai/src/utils/download_completion_tracker.dart';
 import 'package:jhentai/src/utils/convert_util.dart';
 import 'package:jhentai/src/utils/eh_limit_cooldown_parser.dart';
+import 'package:jhentai/src/utils/gallery_cover_attach_util.dart';
 import 'package:jhentai/src/utils/gallery_download_page_refresh_util.dart';
 import 'package:jhentai/src/utils/jh_response_parser.dart';
 import 'package:jhentai/src/utils/speed_computer.dart';
@@ -235,10 +234,9 @@ class GalleryDownloadService extends GetxController
     return localDownloadStorageReadable.value;
   }
 
-  /// 云端直存已开启且 Google 账号已授权时，新下载的图片直接写入 Google Drive，
+  /// 云端直存已开启时，新下载的图片直接写入本机已挂载的 Google Drive 盘，
   /// 不依赖本地下载根目录（该目录可能是离线的 SMB 符号链接）。
-  bool get isCloudDirectDownloadActive =>
-      googleDriveSetting.enableDirectCloudDownload.value && googleDriveAuthService.isAuthorized.value;
+  bool get isCloudDirectDownloadActive => googleDriveSetting.enableDirectCloudDownload.value;
 
   String? _lastStorageErrorText;
   DateTime? _lastStorageErrorLogAt;
@@ -1949,11 +1947,10 @@ class GalleryDownloadService extends GetxController
       rate: Rate(downloadSetting.maximum.value, downloadSetting.period.value),
     );
     log.info(
-        'Download executor concurrency=${executor.concurrency} (configured=${downloadSetting.downloadTaskConcurrency.value}, cloudDirect=${googleDriveSetting.enableDirectCloudDownload.value && googleDriveAuthService.isAuthorized.value})');
+        'Download executor concurrency=${executor.concurrency} (configured=${downloadSetting.downloadTaskConcurrency.value}, cloudDirect=${googleDriveSetting.enableDirectCloudDownload.value})');
 
-    /// 云端直存开关/Google 授权状态变化后，实际并发要跟着更新（用户配置值不变）。
+    /// 云端直存开关变化后，实际并发要跟着更新（用户配置值不变）。
     ever<bool>(googleDriveSetting.enableDirectCloudDownload, (_) => updateExecutor());
-    ever<bool>(googleDriveAuthService.isAuthorized, (_) => updateExecutor());
 
     unawaited(_startAutoDownloads());
   }
@@ -2742,8 +2739,7 @@ class GalleryDownloadService extends GetxController
       return false;
     }
 
-    final bool cloudDirect =
-        googleDriveSetting.enableDirectCloudDownload.value && googleDriveAuthService.isAuthorized.value;
+    final bool cloudDirect = googleDriveSetting.enableDirectCloudDownload.value;
     final String galleryDir = computeGalleryDownloadAbsolutePath(gallery.title, gid);
     int importedNow = 0;
     int alreadyImported = 0;
@@ -2765,22 +2761,16 @@ class GalleryDownloadService extends GetxController
       final GalleryImage image;
       try {
         if (cloudDirect) {
-          final String? knownId = googleDriveUploadService.knownDirectFileId(gid, fileName);
-          String fileId;
-          if (knownId != null && knownId.isNotEmpty) {
-            fileId = knownId;
-          } else {
-            final Uint8List bytes = await source.readAsBytes();
-            fileId = await googleDriveUploadService.uploadImageBytes(
-              gid: gid,
-              title: gallery.title,
-              fileName: fileName,
-              bytes: bytes,
-            );
-          }
+          final Uint8List bytes = await source.readAsBytes();
+          final String targetPath = await googleDriveUploadService.writeMountedImage(
+            gid: gid,
+            title: gallery.title,
+            fileName: fileName,
+            bytes: bytes,
+          );
           image = GalleryImage(
             url: sourceUrl,
-            path: encodeGoogleDriveCloudPath(fileId, fileName),
+            path: targetPath,
             downloadStatus: DownloadStatus.downloaded,
           );
         } else {
@@ -2860,11 +2850,9 @@ class GalleryDownloadService extends GetxController
     return true;
   }
 
-  /// F88：GitHub Actions 已把种子图片直接上传到画廊 Drive 文件夹，这里按序号登记 fileId 入库，
-  /// 全程不在本机落盘图片或压缩包。
-  Future<bool> importTorrentImagesFromDrive(
+  /// GitHub Actions/挂载盘已把种子图片放到画廊目录，这里按序号登记本地文件路径入库。
+  Future<bool> importTorrentImagesFromMountedDrive(
     int gid, {
-    required Map<int, String> fileIds,
     required Map<int, String> fileNames,
     required String sourceUrl,
   }) async {
@@ -2881,34 +2869,32 @@ class GalleryDownloadService extends GetxController
       return false;
     }
     final int pageCount = gallery.pageCount;
-    if (pageCount <= 0 || fileIds.length != pageCount || fileNames.length != pageCount) {
+    if (pageCount <= 0 || fileNames.length != pageCount) {
       log.warning(
-        'Bt Drive import: count mismatch for gallery $gid, files=${fileIds.length}, pageCount=$pageCount',
+        'Mounted Drive import: count mismatch for gallery $gid, files=${fileNames.length}, pageCount=$pageCount',
       );
       return false;
     }
-    final Map<String, String> filesByName = <String, String>{};
+    final List<String> fileList = <String>[];
     for (int serialNo = 0; serialNo < pageCount; serialNo++) {
-      final String? fileId = fileIds[serialNo];
       final String? fileName = fileNames[serialNo];
-      if (fileId == null || fileId.isEmpty || fileName == null || fileName.isEmpty) {
-        log.warning('Bt Drive import: missing serialNo $serialNo for gallery $gid');
+      if (fileName == null || fileName.isEmpty) {
+        log.warning('Mounted Drive import: missing serialNo $serialNo for gallery $gid');
         return false;
       }
-      filesByName[fileName] = fileId;
+      fileList.add(fileName);
     }
 
-    final bool cloudDirect =
-        googleDriveSetting.enableDirectCloudDownload.value && googleDriveAuthService.isAuthorized.value;
+    final bool cloudDirect = googleDriveSetting.enableDirectCloudDownload.value;
     if (!cloudDirect) {
       log.warning('Bt Drive import: cloud direct download is not active for gallery $gid');
       return false;
     }
 
     try {
-      await googleDriveUploadService.registerDirectGalleryFiles(gid, gallery.title, filesByName);
+      await googleDriveUploadService.registerMountedGalleryFiles(gid, gallery.title, fileList);
     } catch (e, s) {
-      log.error('Bt Drive import: register direct files failed for gallery $gid', e, s);
+      log.error('Mounted Drive import: register mounted files failed for gallery $gid', e, s);
       return false;
     }
 
@@ -2924,10 +2910,10 @@ class GalleryDownloadService extends GetxController
         continue;
       }
       final String fileName = fileNames[serialNo]!;
-      final String fileId = fileIds[serialNo]!;
+      final String absolutePath = googleDriveUploadService.mountedImagePath(gid, gallery.title, fileName);
       final GalleryImage image = GalleryImage(
         url: sourceUrl,
-        path: encodeGoogleDriveCloudPath(fileId, fileName),
+        path: absolutePath,
         downloadStatus: DownloadStatus.downloaded,
       );
       final bool saved = await _saveNewImageInfoInDatabase(image, serialNo, gid);
@@ -3349,13 +3335,8 @@ class GalleryDownloadService extends GetxController
 
       _updateImageStatus(gallery, image, serialNo, DownloadStatus.downloading);
 
-      /// 云端直存：图片字节直接从网络写入 Google Drive，本地不落盘、不建下载文件夹。
+      /// 云端直存：图片字节直接写入本机已挂载的 Google Drive 盘（G:）。
       if (googleDriveSetting.enableDirectCloudDownload.value) {
-        if (!googleDriveAuthService.isAuthorized.value) {
-          log.warning('GoogleDriveDirect: skip gallery ${gallery.gid} because Google account not authorized');
-          pauseDownloadGallery(gallery, reason: 'Google Drive 未授权，无法云端直存');
-          return;
-        }
         return _downloadCloudDirectImageTask(gallery, serialNo, image, galleryDownloadInfo);
       }
 
@@ -3538,40 +3519,33 @@ class GalleryDownloadService extends GetxController
       return _retryImageAfterFailure(gallery, serialNo, 'unrecognized image body');
     }
 
-    String fileId;
+    String targetPath;
     try {
-      fileId = await retry(
-        () => googleDriveUploadService.uploadImageBytes(
+      targetPath = await retry(
+        () => googleDriveUploadService.writeMountedImage(
           gid: gallery.gid,
           title: gallery.title,
           fileName: fileName,
           bytes: bytes,
-          cancelToken: galleryDownloadInfo.cancelToken,
         ),
         maxAttempts: 3,
         retryIf: (e) => e is! DioException || e.type != DioExceptionType.cancel,
         onRetry: (e) =>
-            log.download('Upload ${gallery.title} image: $serialNo to Google Drive failed, retry. Reason: $e'),
+            log.download('Write ${gallery.title} image: $serialNo to mounted drive failed, retry. Reason: $e'),
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) {
         return;
       }
-      return _retryImageAfterFailure(gallery, serialNo, 'upload to Google Drive: $e');
+      return _retryImageAfterFailure(gallery, serialNo, 'write to mounted drive: $e');
     } catch (e) {
-      return _retryImageAfterFailure(gallery, serialNo, 'upload to Google Drive: $e');
+      return _retryImageAfterFailure(gallery, serialNo, 'write to mounted drive: $e');
     }
 
-    final String cloudPath = encodeGoogleDriveCloudPath(fileId, fileName);
-    try {
-      await imageDiskCacheService.put(fileId, bytes);
-    } catch (e) {
-      log.warning('Cache downloaded cloud image failed: fileId=$fileId, error=$e');
-    }
-    await _updateCloudImagePathAndStatus(gallery, image, serialNo, cloudPath);
+    await _updateCloudImagePathAndStatus(gallery, image, serialNo, targetPath);
 
     log.download(
-        'Download ${gallery.title} image: $serialNo directly to Google Drive success (${bytes.length} bytes) -> $fileId');
+        'Download ${gallery.title} image: $serialNo directly to mounted drive success (${bytes.length} bytes) -> $targetPath');
     _imageReParseCounts.remove('${gallery.gid}:$serialNo');
     _imageNodeSwitchCounts.remove('${gallery.gid}:$serialNo');
     _failedImageKeys.remove('${gallery.gid}:$serialNo');
@@ -4398,7 +4372,7 @@ class GalleryDownloadService extends GetxController
 
   bool _isCloudDirectGalleryForStorage(int gid) {
     return googleDriveUploadService.isCloudDirectGallery(gid) ||
-        (googleDriveSetting.enableDirectCloudDownload.value && googleDriveAuthService.isAuthorized.value);
+        googleDriveSetting.enableDirectCloudDownload.value;
   }
 
   void _saveGalleryMetadataInDisk(GalleryDownloadedData gallery) {
@@ -4503,11 +4477,16 @@ class GalleryDownloadService extends GetxController
   }
 
   void _deleteImageInDisk(GalleryImage image) {
-    if (isGoogleDriveCloudPath(image.path)) {
-      return;
+    String? storedPath = image.path;
+    if (isGoogleDriveCloudPath(storedPath)) {
+      storedPath = googleDriveUploadService.resolveMountedPathForCloudPath(storedPath);
+      if (storedPath == null) {
+        return;
+      }
     }
+    final String path = storedPath ?? '';
     try {
-      io.File file = io.File(image.path!);
+      io.File file = io.File(resolveGalleryImageAbsolutePath(path));
       if (!file.existsSync()) {
         return;
       }

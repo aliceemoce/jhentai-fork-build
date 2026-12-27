@@ -1,8 +1,7 @@
-/// Google Drive 云端直存路径标记。
+/// 旧版 Google Drive 云端直存路径标记。
 ///
-/// 云端直存模式下，下载完成的图片不在本地落盘，[GalleryImage.path] 存为
-/// `gdrive:<fileId>/<fileName>`：既保留原始文件名（扩展名/动画判断），
-/// 又能让封面、阅读页直接按 Drive 文件 id 取字节。
+/// 旧 DB 可能仍保存 `gdrive:<fileId>/<fileName>`；新链路把 Google Drive 视为本机已挂载盘，
+/// 解析时映射到挂载盘真实文件路径，不再按 Drive 文件 id 取字节。
 const String googleDriveCloudPathPrefix = 'gdrive:';
 
 bool isGoogleDriveCloudPath(String? storedPath) {
@@ -12,11 +11,7 @@ bool isGoogleDriveCloudPath(String? storedPath) {
 }
 
 /// 判断一组已保存的图片路径是否全部是本地文件：至少有一条非空本地路径，
-/// 且不包含任何 `gdrive:` 云端直存路径。
-///
-/// 第三方阅读器只接受本地目录：云端直存画廊的图片在 Google Drive，本地目录
-/// 不存在，交给第三方阅读器只会打开空窗口/卡在不存在的 SMB 路径上，必须回退
-/// 到内置阅读页按需从 Drive 读取。
+/// 且不包含任何旧版 `gdrive:` 直存路径。
 bool hasOnlyLocalGalleryImagePaths(Iterable<String?> storedPaths) {
   bool hasLocal = false;
   for (final String? storedPath in storedPaths) {

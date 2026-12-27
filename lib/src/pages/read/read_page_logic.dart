@@ -45,7 +45,6 @@ import '../../service/history_service.dart';
 import '../../service/local_config_service.dart';
 import '../../service/log.dart';
 import '../../service/mirror_download_service.dart';
-import '../../service/gallery_download/cloud_image_load_scheduler.dart';
 import '../../service/gallery_download/gallery_images_retainer.dart';
 import '../../service/read_progress_service.dart';
 import '../../setting/keyboard_shortcut_setting.dart';
@@ -92,9 +91,6 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
 
   /// This read page is being replaced by the one of another gallery, see [switchGalleryHandler]
   bool isSwitchingGallery = false;
-
-  /// Scheduler session for this reader, see [CloudImageLoadScheduler.startReaderSession].
-  int? readerSessionId;
 
   bool _isLoadingAdjacentGallery = false;
 
@@ -472,8 +468,6 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
     restoreVolumeListener();
 
     _flushReadProgress();
-    CloudImageLoadScheduler.instance.endReaderSession(readerSessionId);
-    readerSessionId = null;
 
     /// keep them when switching to another gallery, otherwise system bars, screen orientation and brightness would flicker
     if (!isSwitchingGallery) {
@@ -979,7 +973,6 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
 
   void handleSlide(double pageNo) {
     state.readPageInfo.currentImageIndex = (pageNo - 1).toInt();
-    CloudImageLoadScheduler.instance.setAnchorIndex(state.readPageInfo.currentImageIndex);
     update([sliderId, pageNoId]);
   }
 
@@ -1227,7 +1220,6 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
     }
 
     state.readPageInfo.currentImageIndex = index;
-    CloudImageLoadScheduler.instance.setAnchorIndex(index);
     update([sliderId, pageNoId, thumbnailNoId]);
   }
 

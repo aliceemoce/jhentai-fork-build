@@ -23,7 +23,6 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../config/ui_config.dart';
-import '../../service/gallery_download/cloud_image_load_scheduler.dart';
 import '../../service/gallery_download_service.dart';
 import '../../setting/keyboard_shortcut_setting.dart';
 import '../../setting/read_setting.dart';
@@ -93,7 +92,6 @@ class _ReadPageBodyState extends State<_ReadPageBody> with ScrollStatusListener,
     logic.switchGalleryHandler = widget.onSwitchGallery;
     logic.onToggleFullScreen = toggleFullScreen;
     state = logic.state;
-    logic.readerSessionId = CloudImageLoadScheduler.instance.startReaderSession(state.readPageInfo.initialIndex);
 
     super.initState();
   }
@@ -669,7 +667,6 @@ class _ReadPageBodyState extends State<_ReadPageBody> with ScrollStatusListener,
         return LayoutBuilder(
           builder: (_, constraints) => EHImage(
             galleryImage: state.images[index]!,
-            cloudImageIndex: index,
             containerHeight: constraints.maxHeight,
             containerWidth: constraints.maxWidth,
             borderRadius: BorderRadius.circular(8),

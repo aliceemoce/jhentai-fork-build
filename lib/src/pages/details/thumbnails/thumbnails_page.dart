@@ -14,7 +14,6 @@ import '../../../mixin/scroll_to_top_logic_mixin.dart';
 import '../../../mixin/scroll_to_top_state_mixin.dart';
 import '../../../model/gallery_image.dart';
 import '../../../setting/style_setting.dart';
-import '../../../utils/google_drive_cloud_path.dart';
 import '../../../widget/eh_thumbnail.dart';
 import '../../../widget/eh_wheel_speed_controller.dart';
 import '../../../widget/loading_state_indicator.dart';
@@ -107,8 +106,7 @@ class ThumbnailsPage extends StatelessWidget with Scroll2TopPageMixin {
                           onTap: () => logic.detailsPageLogic.goToReadPage(state.absoluteIndexOfThumbnails[index]),
                           child: LayoutBuilder(
                             builder: (_, constraints) {
-                              return downloadedImage?.downloadStatus == DownloadStatus.downloaded &&
-                                      !isGoogleDriveCloudPath(downloadedImage?.path)
+                              return downloadedImage?.downloadStatus == DownloadStatus.downloaded
                                   ? EHImage(
                                 galleryImage: downloadedImage!,
                                 containerHeight: constraints.maxHeight,

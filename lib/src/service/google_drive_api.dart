@@ -389,26 +389,6 @@ class GoogleDriveApi {
     throw GoogleDriveApiException(null, '上传完成后未返回文件 id: $uploadData');
   }
 
-  /// 读取 Drive 文件字节（`alt=media`）。云端直存模式阅读/封面按需读取使用。
-  Future<Uint8List> downloadBytes(String fileId, {CancelToken? cancelToken}) async {
-    final Response<List<int>> response = await _send<List<int>>(
-      (String token) => dio.get<List<int>>(
-        '$_driveFilesEndpoint/${Uri.encodeComponent(fileId)}',
-        queryParameters: {'alt': 'media', 'supportsAllDrives': 'true'},
-        cancelToken: cancelToken,
-        options: Options(
-          responseType: ResponseType.bytes,
-          headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
-        ),
-      ),
-    );
-    final List<int>? data = response.data;
-    if (data == null) {
-      throw GoogleDriveApiException(null, '读取 Drive 文件字节为空: $fileId');
-    }
-    return data is Uint8List ? data : Uint8List.fromList(data);
-  }
-
   /// 读取文件元数据，主要用于上传后校验。
   Future<Map<String, dynamic>> getFile(String fileId, {String fields = 'id,name,size,mimeType'}) async {
     final Response<dynamic> response = await _send(

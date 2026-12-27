@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:get/get.dart';
@@ -36,11 +35,14 @@ class GoogleGalleryUploadState {
   String? remoteFolderId;
   List<String> uploadedFileNames;
 
-  /// 是否走「云端直存」下载：图片字节直接写入 Drive，本地不落盘图片文件。
+  /// 是否走「挂载盘直存」下载：图片字节直接写入本机已挂载的 Google Drive 盘。
   bool directCloud;
 
-  /// 云端直存文件名 → Drive 文件 id（`<serialNo>.<ext>` → fileId）。
+  /// 旧版云端直存文件名 → Drive 文件 id；仅用于兼容解析旧 DB 记录。
   Map<String, String> fileIds;
+
+  /// 挂载盘画廊目录名：`<gid> - <sanitized title>`。
+  String? galleryFolderName;
 
   String? error;
   String updatedAt;
@@ -55,6 +57,7 @@ class GoogleGalleryUploadState {
     List<String>? uploadedFileNames,
     this.directCloud = false,
     Map<String, String>? fileIds,
+    this.galleryFolderName,
     this.error,
     String? updatedAt,
   })  : uploadedFileNames = uploadedFileNames ?? <String>[],
@@ -71,6 +74,7 @@ class GoogleGalleryUploadState {
         'uploadedFileNames': uploadedFileNames,
         'directCloud': directCloud,
         'fileIds': fileIds,
+        'galleryFolderName': galleryFolderName,
         'error': error,
         'updatedAt': updatedAt,
       };
@@ -93,6 +97,7 @@ class GoogleGalleryUploadState {
       uploadedFileNames: (json['uploadedFileNames'] as List?)?.map((e) => e.toString()).toList() ?? <String>[],
       directCloud: json['directCloud'] == true,
       fileIds: parsedFileIds,
+      galleryFolderName: json['galleryFolderName'] as String?,
       error: json['error'] as String?,
       updatedAt: json['updatedAt'] as String? ?? DateTime.now().toIso8601String(),
     );
@@ -112,18 +117,13 @@ class GoogleDriveUploadService with JHLifeCircleBeanErrorCatch implements JHLife
 
   final Map<int, GoogleGalleryUploadState> states = <int, GoogleGalleryUploadState>{};
   final List<int> _queue = <int>[];
-  final Map<int, Future<String>> _galleryFolderFutures = <int, Future<String>>{};
   bool _running = false;
 
-  /// 当前是否开启云端直存（开关打开且已授权 Google）。
-  bool get isDirectCloudActive =>
-      googleDriveSetting.enableDirectCloudDownload.value && googleDriveAuthService.isAuthorized.value;
+  /// 当前是否开启挂载盘直存（开关打开即可；不需要 Drive API 授权）。
+  bool get isDirectCloudActive => googleDriveSetting.enableDirectCloudDownload.value;
 
   /// 该画廊是否走云端直存（已开始直存下载）。
   bool isCloudDirectGallery(int gid) => states[gid]?.directCloud == true;
-
-  GoogleDriveApi _newApi() =>
-      GoogleDriveApi(dio: googleDriveAuthService.dio, tokenProvider: googleDriveAuthService.accessToken);
 
   /// 与本地下载目录 `computeGalleryDownloadAbsolutePath` 完全一致的画廊目录名：
   /// 非法字符替换为空格、标题 85 字符截断，格式 `{gid} - {title}`。
@@ -142,88 +142,46 @@ class GoogleDriveUploadService with JHLifeCircleBeanErrorCatch implements JHLife
     return rootId;
   }
 
-  /// 云端直存：确保 `<目标路径>/<gid - title>` 文件夹存在（并发调用共享同一个 Future）。
-  Future<String> ensureGalleryFolder(int gid, String title) {
-    return _galleryFolderFutures.putIfAbsent(gid, () async {
-      try {
-        final GoogleDriveApi api = _newApi();
-        final String rootId = await _resolveRootFolderId(api);
-        final GoogleGalleryUploadState state = states[gid] ??= GoogleGalleryUploadState(gid: gid);
-        if (state.rootFolderId != rootId) {
-          state.rootFolderId = rootId;
-          state.remoteFolderId = null;
-          state.fileIds.clear();
-          state.uploadedFileNames.clear();
-          state.uploadedFiles = 0;
-        }
-        state.directCloud = true;
-        state.status = GoogleGalleryUploadState.statusUploading;
-        if (state.remoteFolderId == null || state.remoteFolderId!.isEmpty) {
-          final String folderName = galleryFolderName(gid, title);
-          state.remoteFolderId = await api.findOrCreateFolder(name: folderName, parentId: rootId);
-          state.updatedAt = DateTime.now().toIso8601String();
-          await _persist();
-          _refreshCounters();
-          log.info(
-              'GoogleDriveDirect: gallery $gid folder ready -> ${state.remoteFolderId} (parent=${googleDriveSetting.folderName.value})');
-        }
-        return state.remoteFolderId!;
-      } finally {
-        _galleryFolderFutures.remove(gid);
-      }
-    });
+  /// 挂载盘画廊目录：`<mountRoot>/<folderName>/<gid - title>`。
+  String mountedGalleryDirPath(int gid, String title) {
+    final String folder = galleryFolderName(gid, title);
+    return p.join(googleDriveSetting.mountRootPath.value, googleDriveSetting.folderName.value, folder);
   }
 
-  /// 该画廊云端文件夹里已知已上传的文件 id（用于断点续传 / BT 导入失败恢复时避免重复上传）。
-  String? knownDirectFileId(int gid, String fileName) {
-    final String? id = states[gid]?.fileIds[fileName];
-    return (id == null || id.isEmpty) ? null : id;
+  /// 挂载盘图片文件绝对路径。
+  String mountedImagePath(int gid, String title, String fileName) {
+    return p.join(mountedGalleryDirPath(gid, title), fileName);
   }
 
-  /// 云端直存：把单张图片字节直接上传到画廊云端文件夹，返回 Drive 文件 id。
-  Future<String> uploadImageBytes({
+  /// 云端直存：把单张图片字节直接写入本机已挂载的 G: 盘画廊目录，返回绝对路径。
+  Future<String> writeMountedImage({
     required int gid,
     required String title,
     required String fileName,
     required List<int> bytes,
-    CancelToken? cancelToken,
   }) async {
-    final String folderId = await ensureGalleryFolder(gid, title);
-    final GoogleGalleryUploadState state = states[gid]!;
-    final String? knownId = state.fileIds[fileName];
-    if (knownId != null && knownId.isNotEmpty) {
-      // 同一画廊重启续传/重试时该文件已经传过，复用已有 fileId，不重复占用 Drive 空间。
-      state.directCloud = true;
-      if (!state.uploadedFileNames.contains(fileName)) {
-        state.uploadedFileNames.add(fileName);
-      }
-      state.uploadedFiles = state.uploadedFileNames.length;
-      state.updatedAt = DateTime.now().toIso8601String();
-      await _persist();
-      _refreshCounters();
-      return knownId;
-    }
-    final GoogleDriveApi api = _newApi();
-    final String fileId = await api.uploadBytes(
-      bytes: bytes,
-      name: fileName,
-      folderId: folderId,
-      mimeType: GoogleDriveApi.mimeTypeForFileName(fileName),
-      cancelToken: cancelToken,
-    );
+    final String dirPath = mountedGalleryDirPath(gid, title);
+    final Directory dir = Directory(dirPath);
+    await dir.create(recursive: true);
+    final File file = File(p.join(dir.path, fileName));
+    await file.writeAsBytes(bytes, flush: true);
+
+    final GoogleGalleryUploadState state = states[gid] ??= GoogleGalleryUploadState(gid: gid);
     state.directCloud = true;
-    state.fileIds[fileName] = fileId;
+    state.galleryFolderName = galleryFolderName(gid, title);
     if (!state.uploadedFileNames.contains(fileName)) {
       state.uploadedFileNames.add(fileName);
     }
     state.uploadedFiles = state.uploadedFileNames.length;
+    state.status = GoogleGalleryUploadState.statusUploading;
+    state.error = null;
     state.updatedAt = DateTime.now().toIso8601String();
     await _persist();
     _refreshCounters();
-    return fileId;
+    return file.path;
   }
 
-  /// 云端直存：画廊全部图片下载并直传完成后更新状态计数。
+  /// 云端直存：画廊全部图片写入挂载盘后更新状态计数。
   Future<void> markDirectGalleryUploaded(int gid, {required int totalFiles}) async {
     final GoogleGalleryUploadState? state = states[gid];
     if (state == null || !state.directCloud) {
@@ -238,38 +196,87 @@ class GoogleDriveUploadService with JHLifeCircleBeanErrorCatch implements JHLife
     _refreshCounters();
   }
 
-  /// 云端直存：阅读/封面按需下载 Drive 图片字节。
-  Future<Uint8List> downloadImageBytes(String fileId, {CancelToken? cancelToken}) {
-    return _newApi().downloadBytes(fileId, cancelToken: cancelToken);
-  }
-
-  /// F88：列出画廊云端文件夹里的文件（用于导入 GitHub Actions 中转上传的图片）。
-  Future<Map<String, String>> listDirectGalleryFiles(int gid, String title) async {
-    final GoogleDriveApi api = _newApi();
-    final String rootId = await _resolveRootFolderId(api);
-    final String folderName = galleryFolderName(gid, title);
-    final String? folderId = await api.findFolder(folderName, parentId: rootId);
-    if (folderId == null || folderId.isEmpty) {
-      return <String, String>{};
+  /// 把旧 `gdrive:<fileId>/<fileName>` 记录解析为挂载盘真实文件路径。
+  ///
+  /// 状态 JSON 保存了画廊目录名；找不到目录名时返回 null，阅读侧只显示本地文件失败占位，
+  /// 不再回退 Drive API 整文件下载。
+  String? resolveMountedPathForCloudPath(String? storedPath) {
+    final ({String fileId, String fileName})? info = decodeGoogleDriveCloudPath(storedPath);
+    if (info == null || info.fileName.isEmpty) {
+      return null;
     }
-    final List<GoogleDriveFileSummary> files = await api.listFilesInFolder(folderId);
-    final Map<String, String> result = <String, String>{};
-    for (final GoogleDriveFileSummary file in files) {
-      if (file.mimeType == 'application/vnd.google-apps.folder') {
+    for (final GoogleGalleryUploadState state in states.values) {
+      /// 必须按 fileId 精确匹配：没有 fileId 记录的新状态或别的画廊不能误接旧路径。
+      if (state.fileIds[info.fileName] != info.fileId) {
         continue;
       }
-      result[file.name] = file.id;
+      final String? folder = _resolveLegacyGalleryFolderName(state);
+      if (folder != null && folder.isNotEmpty) {
+        return p.join(googleDriveSetting.mountRootPath.value, googleDriveSetting.folderName.value, folder, info.fileName);
+      }
+    }
+    return null;
+  }
+
+  /// 旧版直存状态没有保存画廊目录名：用 DB 里的画廊标题按同一规则还原
+  /// `<gid> - <sanitized title>`，优先匹配挂载盘上实际存在的目录。
+  String? _resolveLegacyGalleryFolderName(GoogleGalleryUploadState state) {
+    final String? known = state.galleryFolderName;
+    if (known != null && known.isNotEmpty) {
+      return known;
+    }
+    GalleryDownloadedData? gallery;
+    for (final GalleryDownloadedData item in galleryDownloadService.galleries) {
+      if (item.gid == state.gid) {
+        gallery = item;
+        break;
+      }
+    }
+    if (gallery == null) {
+      return null;
+    }
+    final List<String> candidates = <String>[
+      galleryFolderName(state.gid, gallery.title),
+    ];
+    final String? sanitizedTitle = gallery.sanitizedTitle;
+    if (sanitizedTitle != null && sanitizedTitle.isNotEmpty) {
+      final String byStoredTitle = GoogleDriveApi.sanitizeFolderName('${state.gid} - $sanitizedTitle');
+      if (!candidates.contains(byStoredTitle)) {
+        candidates.add(byStoredTitle);
+      }
+    }
+    final String base = p.join(googleDriveSetting.mountRootPath.value, googleDriveSetting.folderName.value);
+    for (final String candidate in candidates) {
+      if (Directory(p.join(base, candidate)).existsSync()) {
+        state.galleryFolderName = candidate;
+        return candidate;
+      }
+    }
+    state.galleryFolderName = candidates.first;
+    return candidates.first;
+  }
+
+  /// 列出挂载盘画廊目录中已有的图片文件名（供 BT 中转导入核对页数）。
+  Future<List<String>> listMountedGalleryFiles(int gid, String title) async {
+    final Directory dir = Directory(mountedGalleryDirPath(gid, title));
+    if (!dir.existsSync()) {
+      return <String>[];
+    }
+    final List<String> result = <String>[];
+    await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
+      if (entity is File) {
+        result.add(p.basename(entity.path));
+      }
     }
     return result;
   }
 
-  /// F88：登记云端中转已上传到画廊文件夹的图片 fileId，后续阅读/续传直接复用。
-  Future<void> registerDirectGalleryFiles(int gid, String title, Map<String, String> fileIds) async {
-    await ensureGalleryFolder(gid, title);
-    final GoogleGalleryUploadState state = states[gid]!;
+  /// 登记挂载盘画廊目录与已有图片文件名，后续阅读/续传直接按本地文件解析。
+  Future<void> registerMountedGalleryFiles(int gid, String title, List<String> fileNames) async {
+    final GoogleGalleryUploadState state = states[gid] ??= GoogleGalleryUploadState(gid: gid);
     state.directCloud = true;
-    state.fileIds.addAll(fileIds);
-    state.uploadedFileNames = fileIds.keys.toList();
+    state.galleryFolderName = galleryFolderName(gid, title);
+    state.uploadedFileNames = List<String>.from(fileNames);
     state.uploadedFiles = state.uploadedFileNames.length;
     state.error = null;
     state.updatedAt = DateTime.now().toIso8601String();

@@ -96,15 +96,6 @@ class _FakeDriveAdapter implements HttpClientAdapter {
     if (options.method == 'PUT' && options.uri.host == 'upload.example') {
       return _json({'id': 'file-1', 'name': '0.webp'}, 200);
     }
-    if (options.method == 'GET' && path.startsWith('/drive/v3/files/') && options.uri.queryParameters['alt'] == 'media') {
-      return ResponseBody.fromBytes(
-        <int>[9, 8, 7],
-        200,
-        headers: {
-          Headers.contentTypeHeader: ['image/webp'],
-        },
-      );
-    }
     if (options.method == 'GET' && path.startsWith('/drive/v3/files/')) {
       return _json({'id': path.split('/').last, 'name': '0.webp', 'size': '3'}, 200);
     }
@@ -300,16 +291,6 @@ void main() {
       expect(adapter.uploadedBodies.last.length, big.length);
     });
 
-    test('downloadBytes reads media bytes', () async {
-      final _FakeDriveAdapter adapter = _FakeDriveAdapter();
-      final Dio dio = Dio()..httpClientAdapter = adapter;
-      final GoogleDriveApi api = GoogleDriveApi(dio: dio, tokenProvider: ({bool forceRefresh = false}) async => 'token');
-      final Uint8List bytes = await api.downloadBytes('file-xyz');
-      expect(bytes, <int>[9, 8, 7]);
-      expect(adapter.requests.single.uri.queryParameters['alt'], 'media');
-      expect(adapter.requests.single.uri.queryParameters['supportsAllDrives'], 'true');
-    });
-
     test('401 triggers forced token refresh and retries once', () async {
       final _FakeDriveAdapter adapter = _FakeDriveAdapter()..rejectExpiredToken = true;
       final Dio dio = Dio()..httpClientAdapter = adapter;
@@ -356,6 +337,7 @@ void main() {
         uploadedFileNames: <String>['0.webp', '1.jpg'],
         directCloud: true,
         fileIds: <String, String>{'0.webp': 'drive-0', '1.jpg': 'drive-1'},
+        galleryFolderName: '123 - title',
         error: null,
         updatedAt: '2026-12-17T00:00:00.000',
       );
@@ -370,6 +352,7 @@ void main() {
       expect(restored.uploadedFileNames, <String>['0.webp', '1.jpg']);
       expect(restored.directCloud, isTrue);
       expect(restored.fileIds, <String, String>{'0.webp': 'drive-0', '1.jpg': 'drive-1'});
+      expect(restored.galleryFolderName, '123 - title');
       expect(restored.updatedAt, '2026-12-17T00:00:00.000');
     });
 
@@ -379,6 +362,31 @@ void main() {
       expect(restored.uploadedFileNames, isEmpty);
       expect(restored.directCloud, isFalse);
       expect(restored.fileIds, isEmpty);
+    });
+  });
+
+  group('mounted drive resolver', () {
+    test('resolves legacy gdrive record to mounted gallery folder', () {
+      googleDriveUploadService.states[123] = GoogleGalleryUploadState(
+        gid: 123,
+        directCloud: true,
+        galleryFolderName: '123 - title',
+        fileIds: <String, String>{'0.webp': 'file-1'},
+      );
+
+      final String? resolved =
+          googleDriveUploadService.resolveMountedPathForCloudPath('gdrive:file-1/0.webp');
+
+      expect(resolved, isNotNull);
+      expect(resolved, contains('123 - title'));
+      expect(resolved, contains('0.webp'));
+    });
+
+    test('returns null when legacy record has no mounted folder mapping', () {
+      expect(
+        googleDriveUploadService.resolveMountedPathForCloudPath('gdrive:missing/0.webp'),
+        isNull,
+      );
     });
   });
 

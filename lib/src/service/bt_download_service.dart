@@ -1183,27 +1183,25 @@ class BtDownloadService with JHLifeCircleBeanErrorCatch implements JHLifeCircleB
       }
     }
     try {
-      final Map<String, String> driveFiles = await googleDriveUploadService.listDirectGalleryFiles(gid, state.title);
-      final Map<int, String> fileIds = <int, String>{};
+      final List<String> driveFiles = await googleDriveUploadService.listMountedGalleryFiles(gid, state.title);
       final Map<int, String> fileNames = <int, String>{};
       bool invalid = false;
       final RegExp namePattern = RegExp(r'^(\d+)\.([A-Za-z0-9]+)$');
-      for (final MapEntry<String, String> entry in driveFiles.entries) {
-        final RegExpMatch? match = namePattern.firstMatch(entry.key);
+      for (final String fileName in driveFiles) {
+        final RegExpMatch? match = namePattern.firstMatch(fileName);
         if (match == null) {
           continue;
         }
         final int? serialNo = int.tryParse(match.group(1)!);
-        if (serialNo == null || fileIds.containsKey(serialNo)) {
+        if (serialNo == null || fileNames.containsKey(serialNo)) {
           invalid = true;
           break;
         }
-        fileIds[serialNo] = entry.value;
-        fileNames[serialNo] = entry.key;
+        fileNames[serialNo] = fileName;
       }
-      if (!invalid && pageCount > 0 && fileIds.length == pageCount) {
+      if (!invalid && pageCount > 0 && fileNames.length == pageCount) {
         for (int serialNo = 0; serialNo < pageCount; serialNo++) {
-          if (!fileIds.containsKey(serialNo) || !fileNames.containsKey(serialNo)) {
+          if (!fileNames.containsKey(serialNo)) {
             invalid = true;
             break;
           }
@@ -1213,20 +1211,19 @@ class BtDownloadService with JHLifeCircleBeanErrorCatch implements JHLifeCircleB
       }
       if (invalid || pageCount <= 0) {
         log.warning(
-          'Bt: GitHub relay Drive import count mismatch for gallery $gid, '
-          'files=${fileIds.length}, pageCount=$pageCount, invalid=$invalid',
+          'Bt: mounted Drive import count mismatch for gallery $gid, '
+          'files=${fileNames.length}, pageCount=$pageCount, invalid=$invalid',
         );
         await _fallbackToNormal(
-            gid, 'GitHub relay Drive import count mismatch (files=${fileIds.length}, pageCount=$pageCount)',
+            gid, 'mounted Drive import count mismatch (files=${fileNames.length}, pageCount=$pageCount)',
             notify: false);
         return;
       }
       bool ok = false;
       for (int attempt = 1; attempt <= 3; attempt++) {
         try {
-          ok = await galleryDownloadService.importTorrentImagesFromDrive(
+          ok = await galleryDownloadService.importTorrentImagesFromMountedDrive(
             gid,
-            fileIds: fileIds,
             fileNames: fileNames,
             sourceUrl: state.magnetUrl.isNotEmpty ? state.magnetUrl : state.torrentUrl,
           );
@@ -1243,7 +1240,7 @@ class BtDownloadService with JHLifeCircleBeanErrorCatch implements JHLifeCircleB
       if (ok) {
         tasks.remove(gid);
         await _persistNow();
-        log.info('Bt: gallery $gid imported from GitHub relay (${fileIds.length} images)');
+        log.info('Bt: gallery $gid imported from mounted Drive (${fileNames.length} images)');
         if (tasks.isEmpty) {
           _stopMonitor();
         }

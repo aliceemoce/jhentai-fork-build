@@ -1143,9 +1143,9 @@ Example 2: Block comments with a score not exceeding 10————Comment Score
       'googleDriveEnableAutoUpload': 'Auto upload to Google Drive after download',
       'googleDriveEnableAutoUploadHint':
           'When direct cloud download is off, upload a gallery to the cloud folder once all its images are downloaded (Google sign-in required)',
-      'googleDriveDirectCloudDownload': 'Download directly to Google Drive (no local space used)',
+      'googleDriveDirectCloudDownload': 'Write directly to the mounted Google Drive disk',
       'googleDriveDirectCloudDownloadHint':
-          'Image bytes are written straight to the cloud target path (H盘/jhentai/download mirrors local H:\\jhentai\\download) without keeping local image files or creating local gallery folders; covers and reading load from Google Drive on demand (Google sign-in required)',
+          'Google Drive is mounted locally as G:. Image bytes are written to the mounted gallery folder and read as local files; the app no longer downloads whole files through Drive API into app cache.',
       'googleDriveAccount': 'Google account',
       'googleDriveNotLoggedIn': 'Not logged in',
       'googleDriveAuthorized': 'Authorized',
@@ -1154,14 +1154,17 @@ Example 2: Block comments with a score not exceeding 10————Comment Score
       'googleDriveImportLocalAuth': 'Import existing local authorization',
       'googleDriveFolderName': 'Cloud target path',
       'googleDriveFolderNameHint':
-          'Mirrors the local download directory, e.g. H盘/jhentai/download (local H:\\jhentai\\download); each gallery uses the same "gid - title" subfolder name as local',
+          'Relative directory under the mount root, e.g. H盘/jhentai/download; each gallery uses the same "gid - title" subfolder name as local',
+      'googleDriveMountRootPath': 'Mount disk root',
+      'googleDriveMountRootPathHint': 'Drive letter where Google Drive is mounted locally. Default G:\\; the app reads and writes it like a normal local folder.',
+      'googleDriveMountRootSaved': 'Mount disk root saved',
       'googleDriveUploadStatus': 'Upload status',
       'googleDriveStatusSummary': 'Uploaded @uploaded · Failed @failed · Pending @pending · Queued @queued',
       'googleDriveUploadingNow': 'Uploading: @gallery',
       'googleDriveSyncAll': 'Sync all downloaded galleries',
       'googleDriveRetryFailed': 'Retry failed',
       'googleDriveLocalKeptHint':
-          'With direct cloud download on, images are written straight to Google Drive with no local image files or local gallery folders. With it off, images are uploaded after download and local files are kept.',
+          'With direct cloud download on, images are written as local files to the mounted Google Drive disk. With it off, images are saved to the local download directory.',
       'googleDriveWaitingAuth': 'Waiting for Google authorization in browser…',
       'googleDriveLoginSuccess': 'Signed in to Google',
       'googleDriveLoginFailed': 'Google sign-in failed: @error',

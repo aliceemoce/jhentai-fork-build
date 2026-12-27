@@ -38,7 +38,6 @@ import '../../service/gallery_download_service.dart';
 import '../../setting/preference_setting.dart';
 import '../../setting/style_setting.dart';
 import '../../utils/date_util.dart';
-import '../../utils/google_drive_cloud_path.dart';
 import '../../utils/route_util.dart';
 import '../../utils/keyword_auto_download_util.dart';
 import '../../utils/search_util.dart';
@@ -1509,8 +1508,7 @@ class DetailsPage extends StatelessWidget with Scroll2TopPageMixin {
                               child: GestureDetector(
                                 onTap: () => logic.goToReadPage(index),
                                 child: LayoutBuilder(
-                                  builder: (_, constraints) => downloadedImage?.downloadStatus == DownloadStatus.downloaded &&
-                                          !isGoogleDriveCloudPath(downloadedImage?.path)
+                                  builder: (_, constraints) => downloadedImage?.downloadStatus == DownloadStatus.downloaded
                                       ? EHImage(
                                           galleryImage: downloadedImage!,
                                           containerHeight: constraints.maxHeight,

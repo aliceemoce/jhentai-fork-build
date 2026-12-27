@@ -22,12 +22,20 @@ class GoogleDriveSetting with JHLifeCircleBeanWithConfigStorage implements JHLif
   /// 画廊下载完成后自动上传到 Google Drive（默认开启；未授权时不会入队）。
   RxBool enableAutoUpload = true.obs;
 
-  /// 云端直存：下载图片字节直接写入 Google Drive，不在本地/SMB 落盘图片文件、
-  /// 不创建本地画廊文件夹；封面与阅读从 Drive 按需读取（默认开启）。
+  /// 挂载盘直存：下载图片字节直接写入本机已挂载的 Google Drive 盘；
+  /// 封面与阅读按普通本地文件读取（默认开启）。
   RxBool enableDirectCloudDownload = true.obs;
 
-  /// Google Drive 云端目标路径（多级用 `/` 分隔，对应本地下载目录）。
+  /// Google Drive 云端目标路径（多级用 `/` 分隔，对应挂载盘根目录下的相对目录）。
   RxString folderName = defaultFolderPath.obs;
+
+  /// 本机已挂载 Google Drive 盘的根目录，默认 `G:\`。
+  ///
+  /// 直存图片作为本地文件写入该挂载盘，阅读时也直接读取该盘文件；
+  /// 应用不再绕开挂载层通过 Drive API 整文件下载。
+  static const String defaultMountRootPath = 'G:\\';
+
+  RxString mountRootPath = defaultMountRootPath.obs;
 
   /// 已解析的 [folderName] 对应的 Drive 目标文件夹 id 缓存。
   RxString remoteRootFolderId = ''.obs;
@@ -49,6 +57,19 @@ class GoogleDriveSetting with JHLifeCircleBeanWithConfigStorage implements JHLif
     return segments.join('/');
   }
 
+  /// 归一化挂载盘根路径：去空白与尾部分隔符；空则回落默认 `G:\`。
+  static String normalizeMountRootPath(String? raw) {
+    String normalized = (raw ?? '').trim();
+    if (normalized.isEmpty) {
+      return defaultMountRootPath;
+    }
+    normalized = normalized.replaceAll('/', '\\');
+    while (normalized.length > 1 && (normalized.endsWith('\\') || normalized.endsWith('/'))) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized;
+  }
+
   @override
   ConfigEnum get configEnum => ConfigEnum.googleDriveSetting;
 
@@ -62,6 +83,7 @@ class GoogleDriveSetting with JHLifeCircleBeanWithConfigStorage implements JHLif
       storedPath = defaultFolderPath;
     }
     folderName.value = storedPath;
+    mountRootPath.value = normalizeMountRootPath(map['mountRootPath'] as String?);
     remoteRootFolderId.value = map['remoteRootFolderId'] ?? remoteRootFolderId.value;
     remoteRootFolderName.value = map['remoteRootFolderName'] ?? remoteRootFolderName.value;
   }
@@ -72,6 +94,7 @@ class GoogleDriveSetting with JHLifeCircleBeanWithConfigStorage implements JHLif
       'enableAutoUpload': enableAutoUpload.value,
       'enableDirectCloudDownload': enableDirectCloudDownload.value,
       'folderName': folderName.value,
+      'mountRootPath': mountRootPath.value,
       'remoteRootFolderId': remoteRootFolderId.value,
       'remoteRootFolderName': remoteRootFolderName.value,
     });
@@ -103,6 +126,13 @@ class GoogleDriveSetting with JHLifeCircleBeanWithConfigStorage implements JHLif
       remoteRootFolderId.value = '';
       remoteRootFolderName.value = '';
     }
+    await saveBeanConfig();
+  }
+
+  Future<void> saveMountRootPath(String raw) async {
+    String normalized = normalizeMountRootPath(raw);
+    log.debug('saveMountRootPath: $normalized');
+    mountRootPath.value = normalized;
     await saveBeanConfig();
   }
 

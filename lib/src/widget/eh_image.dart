@@ -23,14 +23,10 @@ import 'dart:io' as io;
 
 import 'dart:ui' as ui;
 
-import '../service/gallery_download/cloud_image_load_scheduler.dart';
-import '../service/gallery_download/download_path_resolver.dart';
 import '../service/gallery_download_service.dart';
 import '../service/google_drive_upload_service.dart';
-import '../service/image_disk_cache_service.dart';
 import '../utils/gallery_cover_attach_util.dart';
 import '../utils/google_drive_cloud_path.dart';
-import 'icon_text_button.dart';
 
 typedef LoadingProgressWidgetBuilder = Widget Function(double);
 typedef FailedWidgetBuilder = Widget Function(ExtendedImageState state);
@@ -68,11 +64,6 @@ class EHImage extends StatefulWidget {
   /// alive by the scroll cache extent.
   final bool animateOnlyWhenVisible;
 
-  /// Page index of this image inside the current reader (cloud-direct images
-  /// only). Passed to the cloud download scheduler so pages near the viewport
-  /// are fetched before off-screen prefetch; null outside the reader.
-  final int? cloudImageIndex;
-
   /// Gallery this image belongs to, when known. Mirror image proxies are picked
   /// per target host; with the gid the proxy of the mirror that served this
   /// gallery's pages is preferred, so a thumbnail never ends up on a proxy that
@@ -96,7 +87,6 @@ class EHImage extends StatefulWidget {
     this.maxBytes,
     this.disableAnimation = false,
     this.animateOnlyWhenVisible = false,
-    this.cloudImageIndex,
     this.galleryGid,
     this.loadingProgressWidgetBuilder,
     this.failedWidgetBuilder,
@@ -123,7 +113,6 @@ class EHImage extends StatefulWidget {
     this.maxBytes,
     this.disableAnimation = false,
     this.animateOnlyWhenVisible = false,
-    this.cloudImageIndex,
     this.galleryGid,
     this.loadingProgressWidgetBuilder,
     this.failedWidgetBuilder,
@@ -203,11 +192,18 @@ class _EHImageState extends State<EHImage> {
 
   @override
   Widget build(BuildContext context) {
-    final bool isCloudDirect = isGoogleDriveCloudPath(widget.galleryImage.path);
+    final String? storedPath = widget.galleryImage.path;
+    final bool isCloudDirect = isGoogleDriveCloudPath(storedPath);
+    final String? resolvedMountedPath =
+        isCloudDirect ? googleDriveUploadService.resolveMountedPathForCloudPath(storedPath) : null;
+    if (isCloudDirect && resolvedMountedPath != null) {
+      widget.galleryImage.path = resolvedMountedPath;
+    }
+
     Widget child = advancedSetting.inNoImageMode.isTrue
         ? const SizedBox()
-        : isCloudDirect
-            ? buildGoogleDriveImage(context)
+        : isCloudDirect && resolvedMountedPath == null
+            ? const Center(child: Icon(Icons.broken_image_outlined))
             : shouldLoadGalleryImageFromFile(widget.galleryImage)
                 ? buildFileImage(context)
                 : buildNetworkImage(context);
@@ -297,28 +293,6 @@ class _EHImageState extends State<EHImage> {
             return widget.forceFadeIn || !state.wasSynchronouslyLoaded ? child.fadeIn() : child;
         }
       },
-    );
-  }
-
-  /// 云端直存图片：按 Drive 文件 id 取字节，内存缓存 + 10GB LRU 本地磁盘缓存（read_image_cache）。
-  Widget buildGoogleDriveImage(BuildContext context) {
-    final ({String fileId, String fileName})? info = decodeGoogleDriveCloudPath(widget.galleryImage.path);
-    if (info == null) {
-      return const Center(child: Icon(Icons.broken_image_outlined));
-    }
-    return _GoogleDriveCloudImage(
-      fileId: info.fileId,
-      fileName: info.fileName,
-      index: widget.cloudImageIndex,
-      fit: widget.fit,
-      width: widget.containerWidth,
-      height: widget.containerHeight,
-      borderRadius: widget.borderRadius,
-      maxBytes: widget.maxBytes,
-      clearMemoryCacheWhenDispose: widget.clearMemoryCacheWhenDispose,
-      loadingWidgetBuilder: widget.loadingWidgetBuilder,
-      failedWidgetBuilder: widget.failedWidgetBuilder,
-      completedWidgetBuilder: widget.completedWidgetBuilder,
     );
   }
 
@@ -503,258 +477,6 @@ class _EHImageState extends State<EHImage> {
 /// Local gallery covers may store absolute paths (extra scan roots). Download images use relative paths under visible dir.
 String _resolveLocalOrDownloadPath(String storedPath) {
   return resolveGalleryImageAbsolutePath(storedPath);
-}
-
-/// 云端直存图片缓存：内存最多保留少量图片字节，并落盘到 10GB LRU 本地缓存（read_image_cache），
-/// 正常阅读/重看时命中本地磁盘，不再向 Google Drive 重复下载。
-/// 网络下载经 [CloudImageLoadScheduler] 限并发并按当前阅读页距离排序，避免离屏预取同时发出
-/// 二十多个请求抢光带宽，导致当前页之外的图片一直停在加载中。
-class GoogleDriveImageMemoryCache {
-  static const int _maxEntries = 8;
-  static final Map<String, Uint8List> _bytes = <String, Uint8List>{};
-  static final List<String> _order = <String>[];
-  static final Map<String, Future<Uint8List>> _inFlight = <String, Future<Uint8List>>{};
-  static final CloudImageLoadScheduler _scheduler = CloudImageLoadScheduler.instance;
-
-  static void _remember(String fileId, Uint8List bytes) {
-    _bytes[fileId] = bytes;
-    _order.remove(fileId);
-    _order.add(fileId);
-    while (_order.length > _maxEntries) {
-      final String evicted = _order.removeAt(0);
-      _bytes.remove(evicted);
-    }
-  }
-
-  static Future<Uint8List> load(String fileId, {int? cloudImageIndex}) {
-    final Uint8List? cached = _bytes[fileId];
-    if (cached != null) {
-      _touch(fileId);
-      return Future<Uint8List>.value(cached);
-    }
-    final Future<Uint8List>? inFlight = _inFlight[fileId];
-    if (inFlight != null) {
-      _scheduler.updatePendingIndex(fileId, cloudImageIndex);
-      return inFlight;
-    }
-    final Future<Uint8List> future = _loadFromDiskOrDrive(fileId, cloudImageIndex);
-    _inFlight[fileId] = future;
-    return future;
-  }
-
-  /// 同一个 cloud fileId 再次被请求时（如缩略图条先于正文构建），把已知页码同步给
-  /// 调度器以提升优先级；已在内存/磁盘/运行中的任务不受影响。
-  static void noteIndex(String fileId, int? cloudImageIndex) {
-    if (cloudImageIndex == null) {
-      return;
-    }
-    _scheduler.updatePendingIndex(fileId, cloudImageIndex);
-  }
-
-  static Future<Uint8List> _loadFromDiskOrDrive(String fileId, int? cloudImageIndex) async {
-    try {
-      final Uint8List? diskBytes = await imageDiskCacheService.get(fileId);
-      if (diskBytes != null && diskBytes.isNotEmpty) {
-        _remember(fileId, diskBytes);
-        return diskBytes;
-      }
-      final Stopwatch stopwatch = Stopwatch()..start();
-      try {
-        final Uint8List bytes = await _scheduler.schedule(
-          key: fileId,
-          index: cloudImageIndex,
-          action: () => googleDriveUploadService.downloadImageBytes(fileId),
-        );
-        stopwatch.stop();
-        _remember(fileId, bytes);
-        await imageDiskCacheService.put(fileId, bytes);
-        log.info('Cloud image downloaded: fileId=$fileId, bytes=${bytes.length}, cost=${stopwatch.elapsedMilliseconds}ms, index=$cloudImageIndex');
-        return bytes;
-      } catch (e) {
-        stopwatch.stop();
-        if (e is! CloudImageLoadCancelledException) {
-          log.warning('Cloud image download failed: fileId=$fileId, cost=${stopwatch.elapsedMilliseconds}ms, index=$cloudImageIndex, error=$e');
-        }
-        rethrow;
-      }
-    } finally {
-      _inFlight.remove(fileId);
-    }
-  }
-
-  static void _touch(String fileId) {
-    _order.remove(fileId);
-    _order.add(fileId);
-  }
-
-  static Future<void> evict(String fileId) async {
-    _bytes.remove(fileId);
-    _order.remove(fileId);
-    _inFlight.remove(fileId);
-    await imageDiskCacheService.remove(fileId);
-  }
-
-  static void clear() {
-    _bytes.clear();
-    _order.clear();
-    _inFlight.clear();
-  }
-}
-
-class _GoogleDriveCloudImage extends StatefulWidget {
-  const _GoogleDriveCloudImage({
-    required this.fileId,
-    required this.fileName,
-    this.index,
-    required this.fit,
-    this.width,
-    this.height,
-    required this.borderRadius,
-    this.maxBytes,
-    this.clearMemoryCacheWhenDispose = false,
-    this.loadingWidgetBuilder,
-    this.failedWidgetBuilder,
-    this.completedWidgetBuilder,
-  });
-
-  final String fileId;
-  final String fileName;
-  final int? index;
-  final BoxFit fit;
-  final double? width;
-  final double? height;
-  final BorderRadius borderRadius;
-  final int? maxBytes;
-  final bool clearMemoryCacheWhenDispose;
-  final LoadingWidgetBuilder? loadingWidgetBuilder;
-  final FailedWidgetBuilder? failedWidgetBuilder;
-  final CompletedWidgetBuilder? completedWidgetBuilder;
-
-  @override
-  State<_GoogleDriveCloudImage> createState() => _GoogleDriveCloudImageState();
-}
-
-class _GoogleDriveCloudImageState extends State<_GoogleDriveCloudImage> {
-  late Future<Uint8List> _future;
-
-  @override
-  void initState() {
-    super.initState();
-    _future = GoogleDriveImageMemoryCache.load(widget.fileId, cloudImageIndex: widget.index);
-  }
-
-  @override
-  void didUpdateWidget(covariant _GoogleDriveCloudImage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.fileId != widget.fileId) {
-      _future = GoogleDriveImageMemoryCache.load(widget.fileId, cloudImageIndex: widget.index);
-    } else {
-      GoogleDriveImageMemoryCache.noteIndex(widget.fileId, widget.index);
-    }
-  }
-
-  Future<void> _retry() async {
-    await GoogleDriveImageMemoryCache.evict(widget.fileId);
-    if (!mounted) {
-      return;
-    }
-    final Future<Uint8List> next = GoogleDriveImageMemoryCache.load(widget.fileId, cloudImageIndex: widget.index);
-    setState(() {
-      _future = next;
-    });
-  }
-
-  Widget _buildLoading(BuildContext context) {
-    return widget.loadingWidgetBuilder?.call() ?? Center(child: UIConfig.loadingAnimation(context));
-  }
-
-  Widget _buildDownloadFailed() {
-    return Center(
-      child: IconTextButton(
-        icon: const Icon(Icons.broken_image_outlined),
-        text: Text('error'.tr),
-        onPressed: _retry,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<Uint8List>(
-      future: _future,
-      builder: (BuildContext context, AsyncSnapshot<Uint8List> snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return _buildLoading(context);
-        }
-        if (snapshot.hasError || snapshot.data == null) {
-          return _buildDownloadFailed();
-        }
-        final Uint8List bytes = snapshot.data!;
-        final bool enableLoadState =
-            widget.loadingWidgetBuilder != null || widget.failedWidgetBuilder != null || widget.completedWidgetBuilder != null;
-        return ExtendedImage(
-          image: ExtendedResizeImage.resizeIfNeeded(
-            provider: MemoryImage(bytes),
-            maxBytes: widget.maxBytes,
-          ),
-          fit: widget.fit,
-          width: widget.width,
-          height: widget.height,
-          borderRadius: widget.borderRadius,
-          filterQuality: FilterQuality.medium,
-          enableLoadState: enableLoadState,
-          clearMemoryCacheWhenDispose: widget.clearMemoryCacheWhenDispose,
-          loadStateChanged: !enableLoadState
-              ? null
-              : (ExtendedImageState state) {
-                  switch (state.extendedImageLoadState) {
-                    case LoadState.loading:
-                      return _buildLoading(context);
-                    case LoadState.failed:
-                      return widget.failedWidgetBuilder?.call(state) ??
-                          Center(
-                            child: GestureDetector(
-                              onTap: _retry,
-                              child: const Icon(Icons.broken_image_outlined),
-                            ),
-                          );
-                    case LoadState.completed:
-                      state.returnLoadStateChangedWidget = true;
-                      Widget child = widget.completedWidgetBuilder?.call(state) ?? _buildRawImage(state);
-                      if (widget.borderRadius != BorderRadius.zero) {
-                        child = ClipRRect(child: child, borderRadius: widget.borderRadius);
-                      }
-                      return Center(
-                        child: Container(
-                          decoration: BoxDecoration(borderRadius: widget.borderRadius),
-                          child: child,
-                        ),
-                      );
-                  }
-                },
-        );
-      },
-    );
-  }
-
-  Widget _buildRawImage(ExtendedImageState state) {
-    final ui.Image? image = state.extendedImageInfo?.image;
-    if (image == null) {
-      return const SizedBox.shrink();
-    }
-    final FittedSizes fittedSizes = applyBoxFit(
-      widget.fit,
-      Size(image.width.toDouble(), image.height.toDouble()),
-      Size(widget.width ?? double.infinity, widget.height ?? double.infinity),
-    );
-    return ExtendedRawImage(
-      image: image,
-      height: fittedSizes.destination.height == 0 ? null : fittedSizes.destination.height,
-      width: fittedSizes.destination.width == 0 ? null : fittedSizes.destination.width,
-      scale: state.extendedImageInfo?.scale ?? 1.0,
-      fit: widget.fit,
-    );
-  }
 }
 
 /// A live switch shared between an animated image's codec and its visibility

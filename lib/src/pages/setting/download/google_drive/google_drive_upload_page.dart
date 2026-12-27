@@ -29,6 +29,7 @@ class GoogleDriveUploadPage extends StatelessWidget {
           _buildAuthButtons(),
           _buildPendingAuthTile(),
           _buildFolderTile(context),
+          _buildMountRootTile(context),
           _buildStatusTile(),
           _buildSyncButtons(),
           _buildHintTile(),
@@ -138,6 +139,18 @@ class GoogleDriveUploadPage extends StatelessWidget {
         subtitle: Text(googleDriveSetting.folderName.value),
         trailing: const Icon(Icons.edit_outlined),
         onTap: () => _editFolderName(context),
+      ),
+    );
+  }
+
+  Widget _buildMountRootTile(BuildContext context) {
+    return Obx(
+      () => ListTile(
+        leading: const Icon(Icons.storage_outlined),
+        title: Text('googleDriveMountRootPath'.tr),
+        subtitle: Text(googleDriveSetting.mountRootPath.value),
+        trailing: const Icon(Icons.edit_outlined),
+        onTap: () => _editMountRootPath(context),
       ),
     );
   }
@@ -262,6 +275,41 @@ class GoogleDriveUploadPage extends StatelessWidget {
     if (result != null) {
       await googleDriveSetting.saveFolderName(result);
       toast('googleDriveFolderSaved'.tr);
+    }
+  }
+
+  Future<void> _editMountRootPath(BuildContext context) async {
+    final TextEditingController controller = TextEditingController(text: googleDriveSetting.mountRootPath.value);
+    final String? result = await showDialog<String>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: Text('googleDriveMountRootPath'.tr),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: controller,
+              autofocus: true,
+              decoration: const InputDecoration(hintText: GoogleDriveSetting.defaultMountRootPath),
+            ),
+            const SizedBox(height: 8),
+            Text('googleDriveMountRootPathHint'.tr, style: const TextStyle(fontSize: 12)),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: Text('cancel'.tr)),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: Text('googleDriveSave'.tr),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (result != null) {
+      await googleDriveSetting.saveMountRootPath(result);
+      toast('googleDriveMountRootSaved'.tr);
     }
   }
 

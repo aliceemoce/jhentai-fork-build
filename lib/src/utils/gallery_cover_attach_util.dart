@@ -3,13 +3,14 @@ import 'dart:io';
 import 'package:jhentai/src/model/gallery.dart';
 import 'package:jhentai/src/model/gallery_image.dart';
 import 'package:jhentai/src/service/gallery_download_service.dart';
+import 'package:jhentai/src/service/google_drive_upload_service.dart';
 import 'package:jhentai/src/utils/google_drive_cloud_path.dart';
 import 'package:path/path.dart' as p;
 
-/// Resolve stored cover/image path (absolute extra-scan root or relative download dir).
+/// Resolve stored cover/image path (absolute extra-scan root, mounted Drive disk, or relative download dir).
 String resolveGalleryImageAbsolutePath(String storedPath) {
   if (isGoogleDriveCloudPath(storedPath)) {
-    return storedPath;
+    return googleDriveUploadService.resolveMountedPathForCloudPath(storedPath) ?? storedPath;
   }
   if (p.isAbsolute(storedPath)) {
     return storedPath;
@@ -34,8 +35,14 @@ bool galleryImageFileExists(String? storedPath) {
     return false;
   }
   if (isGoogleDriveCloudPath(storedPath)) {
-    // 云端直存图片不占本地空间，本地没有对应文件。
-    return false;
+    final String? resolved = googleDriveUploadService.resolveMountedPathForCloudPath(storedPath);
+    if (resolved == null) {
+      return false;
+    }
+    if (!galleryDownloadService.isLocalStoragePathAvailable(resolved)) {
+      return false;
+    }
+    return File(resolved).existsSync();
   }
   if (!galleryDownloadService.isLocalStoragePathAvailable(resolveGalleryImageAbsolutePath(storedPath))) {
     return false;
@@ -87,7 +94,7 @@ void attachDownloadedCoverIfAvailable(Gallery gallery) {
     return;
   }
 
-  if (!isGoogleDriveCloudPath(localPath) && !galleryImageFileExists(localPath)) {
+  if (!galleryImageFileExists(localPath)) {
     return;
   }
 
