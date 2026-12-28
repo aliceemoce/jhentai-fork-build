@@ -25,6 +25,7 @@ import 'package:jhentai/src/pages/read/layout/vertical_list/vertical_list_layout
 import 'package:jhentai/src/pages/read/read_page_state.dart';
 import 'package:jhentai/src/pages/layout/desktop/desktop_layout_page_logic.dart';
 import 'package:jhentai/src/pages/details/details_page_logic.dart';
+import 'package:jhentai/src/service/image_disk_cache_service.dart';
 import 'package:jhentai/src/service/super_resolution_service.dart';
 import 'package:jhentai/src/service/volume_service.dart';
 import 'package:jhentai/src/setting/style_setting.dart';
@@ -40,6 +41,7 @@ import '../../model/gallery_image.dart';
 import '../../model/gallery_url.dart';
 import '../../model/read_page_info.dart';
 import '../../network/eh_request.dart';
+import '../../utils/read_image_cache_key.dart';
 import '../../routes/routes.dart';
 import '../../service/history_service.dart';
 import '../../service/local_config_service.dart';
@@ -669,7 +671,11 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
     String? reloadKey;
     if (state.images[index] != null) {
       reloadKey = state.images[index]!.reloadKey;
-      clearDiskCachedImage(state.images[index]!.url);
+      final String oldUrl = state.images[index]!.url;
+      clearDiskCachedImage(oldUrl);
+      unawaited(imageDiskCacheService.remove(
+        computeReadImageCacheKey(url: oldUrl, gid: state.readPageInfo.gid),
+      ));
     }
     state.images[index] = null;
     beginToParseImageUrl(index, true, reloadKey: reloadKey);

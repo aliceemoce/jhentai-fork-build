@@ -178,6 +178,11 @@ Future<void> main(List<String> args) async {
 
   WidgetsFlutterBinding.ensureInitialized();
 
+  // F116：对齐本机 NeeView 的 CacheMemorySize=200（MB），保留最近解码的阅读页，
+  // 退出阅读页/切回时直接命中内存缓存而不是重新解码。仍由 Flutter ImageCache 按 LRU 有界淘汰。
+  PaintingBinding.instance.imageCache.maximumSize = 200;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 200 * 1024 * 1024;
+
   // 编译生成的插件注册文件（.dart_tool/flutter_build/dart_plugin_registrant.dart）里，
   // windows 与 linux 两段都是空的：本机 Flutter 3.47.1 没给桌面端解析出任何 Dart 侧实现，
   // 于是取目录、读生物识别、读版本号这些调用全部抛 MissingPluginException

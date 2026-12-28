@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:animate_do/animate_do.dart';
 import 'package:extended_image/extended_image.dart';
@@ -13,6 +14,7 @@ import 'package:jhentai/src/config/ui_config.dart';
 import 'package:jhentai/src/extension/widget_extension.dart';
 import 'package:jhentai/src/model/gallery_image.dart';
 import 'package:jhentai/src/network/eh_request.dart';
+import 'package:jhentai/src/service/image_disk_cache_service.dart';
 import 'package:jhentai/src/service/log.dart';
 import 'package:jhentai/src/service/mirror_download_service.dart';
 import 'package:jhentai/src/setting/advanced_setting.dart';
@@ -28,6 +30,7 @@ import '../service/gallery_download_service.dart';
 import '../service/google_drive_upload_service.dart';
 import '../utils/gallery_cover_attach_util.dart';
 import '../utils/google_drive_cloud_path.dart';
+import '../utils/read_image_cache_key.dart';
 
 typedef LoadingProgressWidgetBuilder = Widget Function(double);
 typedef FailedWidgetBuilder = Widget Function(ExtendedImageState state);
@@ -76,6 +79,11 @@ class EHImage extends StatefulWidget {
   /// alive by the scroll cache extent.
   final bool animateOnlyWhenVisible;
 
+  /// F116: 阅读页图片启用 10GB LRU 本地磁盘缓存（read_image_cache）。
+  /// 在线图片按稳定 key 落盘，退出阅读页/重启应用后直接命中本地文件，不再重新下载；
+  /// 缩略图/列表封面不开启，避免把 10GB 缓存塞满小图。
+  final bool enableReadDiskCache;
+
   /// Gallery this image belongs to, when known. Mirror image proxies are picked
   /// per target host; with the gid the proxy of the mirror that served this
   /// gallery's pages is preferred, so a thumbnail never ends up on a proxy that
@@ -102,6 +110,7 @@ class EHImage extends StatefulWidget {
     this.disableFadeIn = false,
     this.disableAnimation = false,
     this.animateOnlyWhenVisible = false,
+    this.enableReadDiskCache = false,
     this.galleryGid,
     this.loadingProgressWidgetBuilder,
     this.failedWidgetBuilder,
@@ -131,6 +140,7 @@ class EHImage extends StatefulWidget {
     this.disableFadeIn = false,
     this.disableAnimation = false,
     this.animateOnlyWhenVisible = false,
+    this.enableReadDiskCache = false,
     this.galleryGid,
     this.loadingProgressWidgetBuilder,
     this.failedWidgetBuilder,
@@ -162,11 +172,25 @@ class _EHImageState extends State<EHImage> {
   Timer? _cloudResolveRetryTimer;
   int _cloudResolveRetryCount = 0;
 
+  /// 已成功显示（内存/磁盘缓存命中或挂载盘读到）的云盘路径，避免 G: 仍未挂载时后台每 2 秒空转解析。
+  String? _cloudDisplayedPath;
+
   @override
   void initState() {
     super.initState();
     if (widget.animateOnlyWhenVisible && !widget.disableAnimation && _canBeAnimated) {
       _startVisibilityCheck();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant EHImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.galleryImage.path != widget.galleryImage.path) {
+      _cloudResolveRetryCount = 0;
+      _cloudDisplayedPath = null;
+      _cloudResolveRetryTimer?.cancel();
+      _cloudResolveRetryTimer = null;
     }
   }
 
@@ -239,24 +263,25 @@ class _EHImageState extends State<EHImage> {
         ? googleDriveUploadService.resolveMountedPathForCloudPath(storedPath, gid: widget.galleryGid)
         : null;
     if (isCloudDirect && resolvedMountedPath != null) {
-      widget.galleryImage.path = resolvedMountedPath;
       _cloudResolveRetryCount = 0;
     }
     final bool cloudMountMissing = isCloudDirect && resolvedMountedPath == null && !io.Directory(googleDriveSetting.mountRootPath.value).existsSync();
-    final bool cloudDirectWaiting = isCloudDirect && resolvedMountedPath == null && (cloudMountMissing || _cloudResolveRetryCount < 10);
+    final bool cloudAlreadyDisplayed = isCloudDirect && _cloudDisplayedPath == storedPath;
+    final bool cloudDirectWaiting = isCloudDirect && !cloudAlreadyDisplayed && resolvedMountedPath == null && (cloudMountMissing || _cloudResolveRetryCount < 10);
     if (cloudDirectWaiting) {
       _scheduleCloudResolveRetry();
     }
 
-    Widget child = advancedSetting.inNoImageMode.isTrue
-        ? const SizedBox()
-        : isCloudDirect && resolvedMountedPath == null
-            ? (cloudDirectWaiting
-                ? Center(child: UIConfig.loadingAnimation(context))
-                : const Center(child: Icon(Icons.broken_image_outlined)))
-            : shouldLoadGalleryImageFromFile(widget.galleryImage)
-                ? buildFileImage(context)
-                : buildNetworkImage(context);
+    Widget child;
+    if (advancedSetting.inNoImageMode.isTrue) {
+      child = const SizedBox();
+    } else if (isCloudDirect) {
+      child = _buildCloudDirectImage(context, storedPath!, resolvedMountedPath, cloudDirectWaiting);
+    } else if (shouldLoadGalleryImageFromFile(widget.galleryImage)) {
+      child = buildFileImage(context);
+    } else {
+      child = buildNetworkImage(context);
+    }
 
     if (widget.heroTag != null && styleSetting.isInMobileLayout) {
       child = Hero(tag: widget.heroTag!, child: child);
@@ -286,13 +311,33 @@ class _EHImageState extends State<EHImage> {
     final bool useGate = widget.animateOnlyWhenVisible && !widget.disableAnimation;
     final Map<String, String>? headers = _networkImageHeaders(url);
 
+    final ImageProvider provider;
+    if (widget.enableReadDiskCache) {
+      final String cacheKey = computeReadImageCacheKey(url: url, gid: widget.galleryGid);
+      provider = _ReadCacheImageProvider(
+        debugUrl: url,
+        cacheKey: cacheKey,
+        headers: headers,
+        gate: useGate ? _gate : null,
+        printError: kDebugMode,
+        loader: (StreamController<ImageChunkEvent>? chunkEvents) => _loadReadCacheBytes(
+          cacheKey: cacheKey,
+          url: url,
+          headers: headers,
+          chunkEvents: chunkEvents,
+        ),
+      );
+    } else {
+      provider = useGate
+          ? _GateExtendedNetworkImageProvider(url,
+              cache: true, printError: kDebugMode, headers: headers, gate: _gate)
+          : ExtendedNetworkImageProvider(url,
+              cache: true, printError: kDebugMode, headers: headers);
+    }
+
     return ExtendedImage(
       image: ExtendedResizeImage.resizeIfNeeded(
-        provider: useGate
-            ? _GateExtendedNetworkImageProvider(url,
-                cache: true, printError: kDebugMode, headers: headers, gate: _gate)
-            : ExtendedNetworkImageProvider(url,
-                cache: true, printError: kDebugMode, headers: headers),
+        provider: provider,
         maxBytes: widget.maxBytes,
         cacheWidth: widget.cacheWidth,
         cacheHeight: widget.cacheHeight,
@@ -349,6 +394,193 @@ class _EHImageState extends State<EHImage> {
         }
       },
     );
+  }
+
+  /// F116 云端直读图片：先查 10GB 本地阅读缓存 `read_image_cache`，命中直接渲染，
+  /// 没命中再异步读取挂载盘 `G:` 文件并写回缓存。退出阅读页/重启后不再重新向 Drive 取图。
+  Widget _buildCloudDirectImage(
+    BuildContext context,
+    String storedPath,
+    String? resolvedMountedPath,
+    bool waiting,
+  ) {
+    final String cacheKey = computeCloudReadImageCacheKey(storedPath);
+    final String lowerPath = storedPath.toLowerCase();
+    final bool animatedFile = lowerPath.endsWith('.webp') || lowerPath.endsWith('.gif');
+    final bool useGate = widget.animateOnlyWhenVisible && !widget.disableAnimation && animatedFile;
+    final ImageProvider provider = _ReadCacheImageProvider(
+      debugUrl: storedPath,
+      cacheKey: cacheKey,
+      gate: useGate ? _gate : null,
+      printError: kDebugMode,
+      loader: (StreamController<ImageChunkEvent>? _) => _loadCloudDirectBytes(
+        cacheKey: cacheKey,
+        mountedPath: resolvedMountedPath,
+      ),
+    );
+
+    return ExtendedImage(
+      key: ValueKey<String>('cloud:$cacheKey:${resolvedMountedPath ?? 'pending'}:$_cloudResolveRetryCount'),
+      image: ExtendedResizeImage.resizeIfNeeded(
+        provider: provider,
+        maxBytes: widget.maxBytes,
+        cacheWidth: widget.cacheWidth,
+        cacheHeight: widget.cacheHeight,
+      ),
+      fit: widget.fit,
+      height: widget.containerHeight,
+      width: widget.containerWidth,
+      enableLoadState: true,
+      enableSlideOutPage: widget.enableSlideOutPage,
+      borderRadius: widget.borderRadius,
+      shape: BoxShape.rectangle,
+      clearMemoryCacheWhenDispose: widget.clearMemoryCacheWhenDispose,
+      loadStateChanged: (ExtendedImageState state) {
+        switch (state.extendedImageLoadState) {
+          case LoadState.loading:
+            return widget.loadingWidgetBuilder?.call() ?? Center(child: UIConfig.loadingAnimation(context));
+          case LoadState.failed:
+            if (waiting) {
+              return widget.loadingWidgetBuilder?.call() ?? Center(child: UIConfig.loadingAnimation(context));
+            }
+            return widget.failedWidgetBuilder?.call(state) ??
+                const Center(child: Icon(Icons.broken_image_outlined));
+          case LoadState.completed:
+            state.returnLoadStateChangedWidget = true;
+            _cloudDisplayedPath = storedPath;
+
+            Widget child = widget.completedWidgetBuilder?.call(state) ?? _buildExtendedRawImage(state);
+            child = ClipRRect(child: child, borderRadius: widget.borderRadius);
+
+            if (state.slidePageState != null) {
+              child = ExtendedImageSlidePageHandler(child: child, extendedImageSlidePageState: state.slidePageState);
+            }
+
+            if (widget.disableFadeIn) {
+              return Center(
+                child: Container(
+                  decoration: BoxDecoration(boxShadow: widget.shadows, borderRadius: widget.borderRadius),
+                  child: child,
+                ),
+              );
+            }
+
+            return FadeIn(
+              child: Center(
+                child: Container(
+                  decoration: BoxDecoration(boxShadow: widget.shadows, borderRadius: widget.borderRadius),
+                  child: child,
+                ),
+              ),
+            );
+        }
+      },
+      filterQuality: FilterQuality.medium,
+    );
+  }
+
+  Future<Uint8List?> _loadReadCacheBytes({
+    required String cacheKey,
+    required String url,
+    Map<String, String>? headers,
+    StreamController<ImageChunkEvent>? chunkEvents,
+  }) async {
+    final Uint8List? cached = await imageDiskCacheService.get(cacheKey);
+    if (cached != null && cached.isNotEmpty) {
+      _logReadCacheHit(cacheKey);
+      return cached;
+    }
+    final Uint8List? bytes = await _fetchImageBytes(Uri.parse(url), headers, chunkEvents);
+    if (bytes != null && bytes.isNotEmpty) {
+      _logReadCacheSaved(cacheKey);
+      unawaited(imageDiskCacheService.put(cacheKey, bytes));
+      return bytes;
+    }
+    return null;
+  }
+
+  Future<Uint8List?> _loadCloudDirectBytes({
+    required String cacheKey,
+    required String? mountedPath,
+  }) async {
+    final Uint8List? cached = await imageDiskCacheService.get(cacheKey);
+    if (cached != null && cached.isNotEmpty) {
+      _logReadCacheHit(cacheKey);
+      return cached;
+    }
+    if (mountedPath == null || mountedPath.isEmpty) {
+      return null;
+    }
+    try {
+      final Uint8List bytes = await io.File(mountedPath).readAsBytes();
+      if (bytes.isEmpty) {
+        return null;
+      }
+      _logReadCacheSaved(cacheKey);
+      unawaited(imageDiskCacheService.put(cacheKey, bytes));
+      return bytes;
+    } catch (e) {
+      log.warning('Cloud direct read mounted image failed: path=$mountedPath, error=$e');
+      return null;
+    }
+  }
+
+  Future<Uint8List?> _fetchImageBytes(
+    Uri uri,
+    Map<String, String>? headers,
+    StreamController<ImageChunkEvent>? chunkEvents,
+  ) async {
+    final io.HttpClient client = io.HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    try {
+      Object? lastError;
+      for (int attempt = 0; attempt < 3; attempt++) {
+        try {
+          final io.HttpClientRequest request = await client.getUrl(uri);
+          if (headers != null) {
+            for (final MapEntry<String, String> entry in headers.entries) {
+              request.headers.add(entry.key, entry.value);
+            }
+          }
+          final io.HttpClientResponse response = await request.close();
+          if (response.statusCode != io.HttpStatus.ok) {
+            await response.drain<List<int>>();
+            lastError = 'HTTP ${response.statusCode}';
+          } else {
+            final int? expectedTotalBytes = response.contentLength > 0 ? response.contentLength : null;
+            final BytesBuilder builder = BytesBuilder(copy: false);
+            int received = 0;
+            await for (final List<int> chunk in response) {
+              builder.add(chunk);
+              received += chunk.length;
+              if (chunkEvents != null && !chunkEvents.isClosed) {
+                try {
+                  chunkEvents.add(ImageChunkEvent(
+                    cumulativeBytesLoaded: received,
+                    expectedTotalBytes: expectedTotalBytes,
+                  ));
+                } catch (_) {}
+              }
+            }
+            final Uint8List bytes = builder.takeBytes();
+            if (bytes.isNotEmpty) {
+              return bytes;
+            }
+            lastError = 'empty response';
+          }
+        } catch (e) {
+          lastError = e;
+        }
+        if (attempt < 2) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
+      if (kDebugMode) {
+        log.debug('Read cache image fetch failed, url=$uri, error=$lastError');
+      }
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   Widget buildFileImage(BuildContext context) {
@@ -724,4 +956,93 @@ class _GateExtendedNetworkImageProvider extends network_image_io.ExtendedNetwork
     final ui.Codec codec = await super.instantiateImageCodec(data, decode);
     return codec.frameCount > 1 ? _PausableCodec(codec, gate) : codec;
   }
+}
+
+final Set<String> _loggedReadCacheHits = <String>{};
+final Set<String> _loggedReadCacheSaves = <String>{};
+
+void _logReadCacheHit(String cacheKey) {
+  if (_loggedReadCacheHits.contains(cacheKey) || _loggedReadCacheHits.length >= 2000) {
+    return;
+  }
+  _loggedReadCacheHits.add(cacheKey);
+  log.info('Read image cache hit, key=$cacheKey');
+}
+
+void _logReadCacheSaved(String cacheKey) {
+  if (_loggedReadCacheSaves.contains(cacheKey) || _loggedReadCacheSaves.length >= 2000) {
+    return;
+  }
+  _loggedReadCacheSaves.add(cacheKey);
+  log.info('Read image cache saved, key=$cacheKey');
+}
+
+typedef ReadCacheImageBytesLoader = Future<Uint8List?> Function(StreamController<ImageChunkEvent>? chunkEvents);
+
+/// F116 阅读图片 provider：所有字节读取（先本地 10GB `read_image_cache`，未命中再下载/读挂载盘）
+/// 走同一个 loader；相等性按稳定 [cacheKey]，退出阅读页/重启后同图即命中内存或磁盘缓存。
+class _ReadCacheImageProvider extends ImageProvider<_ReadCacheImageProvider> {
+  _ReadCacheImageProvider({
+    required this.debugUrl,
+    required this.cacheKey,
+    required this.loader,
+    this.gate,
+    this.printError = false,
+  });
+
+  final String debugUrl;
+  final String cacheKey;
+  final ReadCacheImageBytesLoader loader;
+  final EHImageAnimationGate? gate;
+  final bool printError;
+
+  @override
+  Future<_ReadCacheImageProvider> obtainKey(ImageConfiguration configuration) {
+    return SynchronousFuture<_ReadCacheImageProvider>(this);
+  }
+
+  @override
+  ImageStreamCompleter loadImage(_ReadCacheImageProvider key, ImageDecoderCallback decode) {
+    final StreamController<ImageChunkEvent> chunkEvents = StreamController<ImageChunkEvent>();
+    return MultiFrameImageStreamCompleter(
+      codec: _loadAsync(key, chunkEvents, decode),
+      scale: 1.0,
+      chunkEvents: chunkEvents.stream,
+      debugLabel: key.debugUrl,
+    );
+  }
+
+  Future<ui.Codec> _loadAsync(
+    _ReadCacheImageProvider key,
+    StreamController<ImageChunkEvent> chunkEvents,
+    ImageDecoderCallback decode,
+  ) async {
+    try {
+      final Uint8List? bytes = await key.loader(chunkEvents);
+      if (bytes == null || bytes.isEmpty) {
+        return Future<ui.Codec>.error(StateError('Failed to load $debugUrl.'));
+      }
+      final ui.ImmutableBuffer buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      final ui.Codec codec = await decode(buffer);
+      if (gate != null && codec.frameCount > 1) {
+        return _PausableCodec(codec, gate!);
+      }
+      return codec;
+    } catch (e) {
+      if (printError) {
+        log.debug('Read cache image load failed, url=$debugUrl, error=$e');
+      }
+      rethrow;
+    } finally {
+      await chunkEvents.close();
+    }
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is _ReadCacheImageProvider && other.cacheKey == cacheKey;
+  }
+
+  @override
+  int get hashCode => cacheKey.hashCode;
 }
