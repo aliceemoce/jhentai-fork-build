@@ -305,7 +305,10 @@ mixin EHTagVoteLogicMixin<T extends StatefulWidget> on State<T> implements Login
       return;
     }
 
-    await myTagsSetting.refreshOnlineTagSets(tagSetNo);
+    await myTagsSetting.refreshOnlineTagSets(
+      tagSetNo,
+      syncHiddenToLocal: tagSetNo == MyTagsSetting.defaultTagSetNo,
+    );
 
     setStateSafely(() {
       addWatchedTagState = LoadingState.idle;
@@ -357,7 +360,10 @@ mixin EHTagVoteLogicMixin<T extends StatefulWidget> on State<T> implements Login
       return;
     }
 
-    await myTagsSetting.refreshOnlineTagSets(tagSetNo);
+    await myTagsSetting.refreshOnlineTagSets(
+      tagSetNo,
+      syncHiddenToLocal: tagSetNo == MyTagsSetting.defaultTagSetNo,
+    );
 
     setStateSafely(() {
       addWatchedTagState = LoadingState.idle;
@@ -413,8 +419,12 @@ mixin EHTagVoteLogicMixin<T extends StatefulWidget> on State<T> implements Login
     /// Wait for the cache refresh before flipping to success, so the button
     /// reflects the new watched/hidden status and the tag set in one go.
     await Future.wait([
-      myTagsSetting.refreshOnlineTagSets(tagSetNumber),
-      if (previousTagSetNo != null && previousTagSetNo != tagSetNumber) myTagsSetting.refreshOnlineTagSets(previousTagSetNo),
+      myTagsSetting.refreshOnlineTagSets(
+        tagSetNumber,
+        syncHiddenToLocal: tagSetNumber == MyTagsSetting.defaultTagSetNo,
+      ),
+      if (previousTagSetNo != null && previousTagSetNo != tagSetNumber)
+        myTagsSetting.refreshOnlineTagSets(previousTagSetNo),
     ]);
 
     setStateSafely(() {

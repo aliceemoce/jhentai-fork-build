@@ -33,7 +33,7 @@ import '../../service/gallery_download_service.dart';
 import '../../service/gallery_title_service.dart';
 import '../../service/archive_download_service.dart';
 import '../../service/log.dart';
-import '../../service/local_block_rule_service.dart';
+import '../../service/my_tags_block_sync.dart';
 import '../../utils/route_util.dart';
 import '../../utils/snack_util.dart';
 import '../../utils/toast_util.dart';
@@ -928,6 +928,12 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
       _cleanDuplicateGallery(galleries);
     }
 
+    /// 镜像模式没有站点侧账号过滤：过滤前按需刷新账号 My Tags Hidden 到本地规则，
+    /// 避免程序长开时账号刚改的 Hidden 仍按旧快照放行。
+    if (mirrorDownloadSetting.enableMirrorBrowse.isTrue) {
+      await MyTagsBlockSync.ensureHiddenRulesFresh();
+    }
+
     /// 镜像缩略图列表页不带标签也不带上传者（`itg gld` 排版），不能整段跳过过滤
     /// （那等于本地屏蔽规则和「仅单原作」在镜像模式下全部失效）：
     /// - 不依赖标签的规则（gid / 标题，含「已删下载记录」、手动删除）当场过滤，屏蔽项不在首屏闪出；
@@ -1026,18 +1032,8 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
   }
 
   /// 本地屏蔽规则里是否存在必须拿到标签 / 上传者才能判定的画廊规则。
-  Future<bool> _hasDetailDependentGalleryRules() async {
-    try {
-      final List<LocalBlockRule> rules = await localBlockRuleService.getBlockRules();
-      return rules.any(
-        (LocalBlockRule rule) =>
-            rule.target == LocalBlockTargetEnum.gallery &&
-            (rule.attribute == LocalBlockAttributeEnum.tag || rule.attribute == LocalBlockAttributeEnum.uploader),
-      );
-    } catch (e, s) {
-      log.error('mirrorListDetailFilter read block rules failed', e, s);
-      return false;
-    }
+  Future<bool> _hasDetailDependentGalleryRules() {
+    return hasGalleryDetailDependentBlockRules(skipSiteHiddenSyncGroups: state.searchConfig.disableFilterForTags);
   }
 
   /// 后台移除多原作后需要刷新的 GetBuilder id。列表页的列表体是按 id 订阅的

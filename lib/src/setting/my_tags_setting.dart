@@ -76,7 +76,11 @@ class MyTagsSetting with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean 
     await refreshAllOnlineTagSets();
   }
 
-  Future<MyTagsRefreshResult> refreshAllOnlineTagSets({int? timeoutMs}) async {
+  Future<MyTagsRefreshResult> refreshAllOnlineTagSets({
+    int? timeoutMs,
+    bool includeOtherTagSets = true,
+    int maxAttempts = 3,
+  }) async {
     if (!userSetting.hasLoggedIn()) {
       return snapshotRefreshState(ok: false, error: 'not_logged_in');
     }
@@ -102,7 +106,7 @@ class MyTagsSetting with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean 
       defaultTagSetPageInfo = await retry(
         () => ehRequest.requestMyTagsPage(tagSetNo: defaultTagSetNo, parser: EHSpiderParser.myTagsPage2TagSetNamesAndTagSetsAndApikey),
         retryIf: (e) => e is DioException,
-        maxAttempts: 3,
+        maxAttempts: maxAttempts,
       );
     } on DioException catch (e) {
       log.error('getTagSetFailed'.tr, e.errorMsg);
@@ -128,11 +132,13 @@ class MyTagsSetting with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean 
     log.info('refresh default tag set success, length: ${onlineTags[defaultTagSetNo]!.tags.length}');
 
     final List<Future<void>> others = [];
-    for (({int number, String name}) tagSet in defaultTagSetPageInfo.tagSets) {
-      if (tagSet.number == defaultTagSetNo) {
-        continue;
+    if (includeOtherTagSets) {
+      for (({int number, String name}) tagSet in defaultTagSetPageInfo.tagSets) {
+        if (tagSet.number == defaultTagSetNo) {
+          continue;
+        }
+        others.add(refreshOnlineTagSets(tagSet.number));
       }
-      others.add(refreshOnlineTagSets(tagSet.number));
     }
     if (others.isNotEmpty) {
       await Future.wait(others);
@@ -167,7 +173,7 @@ class MyTagsSetting with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean 
   /// E 站限流封禁（ban 页）或 EX 站 Sad Panda 时，由 [EHRequest.requestMyTagsPage]
   /// 内部切换到经真实站点验证可用的代理池出口后重试；全部失败则抛回给调用方，
   /// 本地已同步的 `site_hidden_sync/*` 规则保持不动。
-  Future<void> refreshOnlineTagSets(int tagSetNo) async {
+  Future<void> refreshOnlineTagSets(int tagSetNo, {bool syncHiddenToLocal = false}) async {
     if (!userSetting.hasLoggedIn()) {
       return;
     }
@@ -198,6 +204,9 @@ class MyTagsSetting with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean 
       tags: pageInfo.tags,
     );
     log.info('refresh tag set: $tagSetNo success, length: ${onlineTags[tagSetNo]!.tags.length}');
+    if (syncHiddenToLocal && tagSetNo == defaultTagSetNo) {
+      await MyTagsBlockSync.afterMyTagsRefresh(refreshOk: true);
+    }
   }
 
   ({Color? tagSetBackGroundColor, WatchedTag tag})? getOnlineTagSetByTagData(TagData tagData) {

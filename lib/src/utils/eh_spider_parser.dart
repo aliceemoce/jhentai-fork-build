@@ -1513,9 +1513,11 @@ return list.map(_parseGalleryMetadata).whereType<GalleryMetadata>().toList();
     return GalleryEngagementStats(favoriteCount: favoriteCount, ratingCount: ratingCount);
   }
 
-  /// 次数搜索专用：同一次详情页响应里同时拿到次数与完整标签。
-  /// 标签本来就是「仅单原作」判定的权威来源，多解析一次不增加任何请求。
-  static ({GalleryEngagementStats stats, LinkedHashMap<String, List<GalleryTag>> tags}) detailPage2EngagementStatsAndTags(
+  /// 次数搜索专用：同一次详情页响应里同时拿到次数、完整标签与上传者。
+  /// 标签/上传者是本地屏蔽规则（tag / uploader / 账号 Hidden 同步组）的权威来源，
+  /// 多解析这两个字段不增加任何请求。
+  static ({GalleryEngagementStats stats, LinkedHashMap<String, List<GalleryTag>> tags, String? uploader})
+      detailPage2EngagementStatsAndTags(
     Headers headers,
     dynamic data,
   ) {
@@ -1528,6 +1530,7 @@ return list.map(_parseGalleryMetadata).whereType<GalleryMetadata>().toList();
     return (
       stats: GalleryEngagementStats(favoriteCount: favoriteCount, ratingCount: ratingCount),
       tags: tags,
+      uploader: document.querySelector('#gdn > a')?.text,
     );
   }
 

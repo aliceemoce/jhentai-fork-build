@@ -81,4 +81,6 @@ Future<void> runStatsRankSearchCli(List<String> args) async {
   };
   log.info('stats-rank-search done: count=${ranked.length} probe=${GalleryStatsRankService.to.lastProbe?.toJson()}');
   print(jsonEncode(summary));
+  /// CLI 入口随后会直接 exit(0)，给异步文件日志留出落盘时间，避免最后几行（过滤统计）丢失。
+  await Future<void>.delayed(const Duration(milliseconds: 600));
 }

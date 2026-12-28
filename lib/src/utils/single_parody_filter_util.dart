@@ -9,6 +9,7 @@ import 'package:jhentai/src/model/gallery_tag.dart';
 import 'package:jhentai/src/network/eh_request.dart';
 import 'package:jhentai/src/service/local_block_rule_service.dart';
 import 'package:jhentai/src/service/log.dart';
+import 'package:jhentai/src/service/my_tags_block_sync.dart';
 import 'package:jhentai/src/service/tag_translation_service.dart';
 import 'package:jhentai/src/setting/preference_setting.dart';
 import 'package:jhentai/src/utils/eh_spider_parser.dart';
@@ -374,13 +375,53 @@ List<Gallery> filterMirrorSingleParodyByTags(List<Gallery> galleries) {
   return kept;
 }
 
+/// 本地屏蔽规则里必须拿到详情页信息才能判定的规则种类：
+/// 标签规则（tag）需要 tags，上传者规则（uploader）需要 uploader。
+/// 镜像缩略图列表页两者都不带，只能从详情页 `#taglist` / `#gdn` 补齐。
+/// [skipSiteHiddenSyncGroups] 对应搜索筛选里的「禁用标签过滤」（请求参数 f_sft=on）：
+/// 用户明确要求不按标签过滤，跳过账号 Hidden 同步组；本机自建规则仍生效。
+Future<({bool tag, bool uploader})> galleryDetailDependentRuleNeeds({
+  bool skipSiteHiddenSyncGroups = false,
+}) async {
+  try {
+    final List<LocalBlockRule> rules = await localBlockRuleService.getBlockRules();
+    bool needTag = false;
+    bool needUploader = false;
+    for (final LocalBlockRule rule in rules) {
+      if (rule.target != LocalBlockTargetEnum.gallery) {
+        continue;
+      }
+      if (skipSiteHiddenSyncGroups && MyTagsBlockSync.isSyncGroupId(rule.groupId)) {
+        continue;
+      }
+      if (rule.attribute == LocalBlockAttributeEnum.tag) {
+        needTag = true;
+      } else if (rule.attribute == LocalBlockAttributeEnum.uploader) {
+        needUploader = true;
+      }
+    }
+    return (tag: needTag, uploader: needUploader);
+  } catch (e, s) {
+    log.error('read detail dependent gallery block rules failed', e, s);
+    return (tag: false, uploader: false);
+  }
+}
+
+/// 是否存在依赖详情页标签 / 上传者的画廊屏蔽规则。
+Future<bool> hasGalleryDetailDependentBlockRules({bool skipSiteHiddenSyncGroups = false}) async {
+  final ({bool tag, bool uploader}) needs = await galleryDetailDependentRuleNeeds(
+    skipSiteHiddenSyncGroups: skipSiteHiddenSyncGroups,
+  );
+  return needs.tag || needs.uploader;
+}
+
 /// 搜索结果过滤的唯一共享入口：基础搜索 / 自动下载 / 统计排行三处都必须走这里。
 ///
 /// 口径（三处一致，调用方不得再直传 [skipExtraBlockRuleProviders]）：
 /// - 本地屏蔽规则（含「已删下载记录」gid 规则）一律生效，不跳过：
 ///   [DeletedDownloadRecordService] 的语义是「never shows them again」。
-/// - [disableFilterForTags] 开：跳过站点 Hidden 同步组（避免与站点 f_sft 双重过滤）；
-///   本机自建规则仍生效。
+/// - [disableFilterForTags] 开（f_sft=on）：按「禁用标签过滤」语义跳过账号 Hidden
+///   同步组，不再按标签隐藏；本机自建规则仍生效。
 /// - [disableFilterForLanguage] / [disableFilterForUploader] 只作用于发给站点的
 ///   请求参数（search_config.dart 的 f_sfl / f_sfu），本地过滤层无对应规则，
 ///   此处接收仅为让三处调用点共用同一入口。

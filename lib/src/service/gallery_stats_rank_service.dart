@@ -14,6 +14,7 @@ import 'package:jhentai/src/model/search_config.dart';
 import 'package:jhentai/src/network/eh_request.dart';
 import 'package:jhentai/src/service/gallery_engagement_stats_store.dart';
 import 'package:jhentai/src/service/log.dart';
+import 'package:jhentai/src/service/my_tags_block_sync.dart';
 import 'package:jhentai/src/service/stats_search_list_store.dart';
 import 'package:jhentai/src/setting/preference_setting.dart';
 import 'package:jhentai/src/utils/eh_spider_parser.dart';
@@ -117,6 +118,15 @@ bool statsRankShouldStopAtKnownPage({
   return hadKnownGids && rawCount > 0 && newInPage == 0;
 }
 
+/// 次数搜索需要剔除的 gid：本地屏蔽规则命中（blockedGids）与「仅单原作」多原作（multiParodyGids）。
+/// 结果列表、进度计数与缓存写入都按这一个并集口径排除。
+Set<int> statsRankExcludedGids({
+  required Set<int> blockedGids,
+  required Set<int> multiParodyGids,
+}) {
+  return <int>{...blockedGids, ...multiParodyGids};
+}
+
 class GalleryStatsRankService extends GetxService {
   StatsConcurrencyProbe? lastProbe;
   bool rankRunning = false;
@@ -172,6 +182,9 @@ class GalleryStatsRankService extends GetxService {
     CancelToken? cancelToken,
   }) async {
     rankRunning = true;
+    // 次数搜索/排行开始前按需刷新账号 My Tags Hidden 到本地同步规则，
+    // 让镜像模式下本次统计使用账号当前屏蔽内容，而不是启动时的旧快照。
+    await MyTagsBlockSync.ensureHiddenRulesFresh();
     int maxListInFlight = 0;
     int maxDetailInFlight = 0;
     int listPagesFetched = 0;
@@ -183,7 +196,18 @@ class GalleryStatsRankService extends GetxService {
     /// 次数搜索每一本都要抓一次详情页取次数，标签也顺带解析出来：
     /// 「仅单原作」用它当权威判定，不依赖被 IP 封禁的 gdata。
     final Set<int> multiParodyGids = <int>{};
+    /// 命中本地屏蔽规则（含账号 Hidden 同步下来的 `site_hidden_sync/*` 标签规则）的 gid：
+    /// 结果、进度与缓存都要剔除，镜像列表页不带标签，必须等详情页顺带返回 tags/uploader 后再判定。
+    final Set<int> blockedGids = <int>{};
     final bool singleParodyOn = preferenceSetting.onlySingleParody.value;
+    final SearchConfig resolvedConfig = _resolveSearchConfig(scope: scope, searchConfig: searchConfig);
+    final bool skipSiteHiddenTagRules = resolvedConfig.disableFilterForTags;
+    final bool disableFilterForLanguage = resolvedConfig.disableFilterForLanguage;
+    final bool disableFilterForUploader = resolvedConfig.disableFilterForUploader;
+    final ({bool tag, bool uploader}) detailRuleNeeds = await galleryDetailDependentRuleNeeds(
+      skipSiteHiddenSyncGroups: skipSiteHiddenTagRules,
+    );
+    Set<int> excludedGids() => statsRankExcludedGids(blockedGids: blockedGids, multiParodyGids: multiParodyGids);
     final Map<int, GalleryEngagementStats> statsByGid = {};
     int detailInFlight = 0;
     int failedCount = 0;
@@ -227,7 +251,7 @@ class GalleryStatsRankService extends GetxService {
         lastTickMs = now;
       }
       onProgress(StatsRankProgress(
-        counted: _countedOf(statsByGid.keys, multiParodyGids),
+        counted: _countedOf(statsByGid.keys, excludedGids()),
         scannedPages: scannedPages,
         detailInFlight: detailInFlight,
         failed: failedCount,
@@ -260,8 +284,48 @@ class GalleryStatsRankService extends GetxService {
       onPartialRanked(_buildInSearchOrder(
         candidates,
         Map<int, GalleryEngagementStats>.from(statsByGid),
-        excludeGids: multiParodyGids,
+        excludeGids: excludedGids(),
       ));
+    }
+
+    /// 与基础搜索 / 自动下载同口径：用 [applySearchFilters] 判定单本是否被本地屏蔽规则命中。
+    /// 镜像列表页没有标签/上传者，只有详情页返回后才真正跑得动 tag / uploader / Hidden 同步组规则。
+    Future<bool> isBlockedByLocalRules(Gallery gallery) async {
+      final List<Gallery> kept = await applySearchFilters(
+        <Gallery>[gallery],
+        enableSingleParody: false,
+        disableFilterForLanguage: disableFilterForLanguage,
+        disableFilterForUploader: disableFilterForUploader,
+        disableFilterForTags: skipSiteHiddenTagRules,
+      );
+      return kept.isEmpty;
+    }
+
+    /// 详情页信息（tags / uploader）就绪后统一收口：
+    /// 1) 本地屏蔽规则命中 → 记入 blockedGids，从界面进度、最终排行与缓存里剔除；
+    /// 2) 「仅单原作」仍用同一份详情标签判定。
+    Future<void> applyDetailVerdicts(Gallery gallery) async {
+      if (blockedGids.contains(gallery.gid)) {
+        return;
+      }
+      if (await isBlockedByLocalRules(gallery)) {
+        blockedGids.add(gallery.gid);
+        multiParodyGids.remove(gallery.gid);
+        return;
+      }
+      if (!singleParodyOn) {
+        return;
+      }
+      if (gallery.tags.isNotEmpty) {
+        recordSingleParodyTags(gallery.gid, gallery.tags);
+        if (tagsAreMultiParody(gallery.tags)) {
+          multiParodyGids.add(gallery.gid);
+        } else {
+          multiParodyGids.remove(gallery.gid);
+        }
+      } else {
+        _applyKnownSingleParodyVerdict(gallery, multiParodyGids);
+      }
     }
 
     Future<void> fetchOne(Gallery gallery) async {
@@ -269,33 +333,29 @@ class GalleryStatsRankService extends GetxService {
         GalleryEngagementStats? stored = galleryEngagementStatsStore.get(gallery.gid);
         if (stored != null) {
           statsByGid[gallery.gid] = stored;
-          if (singleParodyOn) {
-            if (gallery.tags.isNotEmpty) {
-              /// 缓存列表里已经带着上次取次数时顺回来的详情标签：直接用，不再重抓详情页。
-              recordSingleParodyTags(gallery.gid, gallery.tags);
-              if (tagsAreMultiParody(gallery.tags)) {
-                multiParodyGids.add(gallery.gid);
-              } else {
-                multiParodyGids.remove(gallery.gid);
-              }
-            } else if (singleParodyVerdictFromCache(gallery.gid) == null) {
-              /// 次数缓存命中时不再抓详情页，但「仅单原作」还没有结论的画廊必须补一次标签，
-              /// 否则缓存越热、过滤越容易失效。
-              detailInFlight++;
-              if (detailInFlight > maxDetailInFlight) {
-                maxDetailInFlight = detailInFlight;
-              }
+
+          /// 次数缓存命中时不再为取数抓详情页；但只要本地还有 tag/uploader 规则
+          /// （或开了「仅单原作」）且缓存列表没带齐 tags/uploader，就得补抓一次详情页，
+          /// 否则缓存越热、屏蔽规则与单原作过滤越容易失效。
+          final bool needDetailForRules = (detailRuleNeeds.tag && gallery.tags.isEmpty) ||
+              (detailRuleNeeds.uploader && gallery.uploader == null);
+          final bool needDetailForSingleParody = singleParodyOn &&
+              gallery.tags.isEmpty &&
+              singleParodyVerdictFromCache(gallery.gid) == null;
+          if (needDetailForRules || needDetailForSingleParody) {
+            detailInFlight++;
+            if (detailInFlight > maxDetailInFlight) {
+              maxDetailInFlight = detailInFlight;
+            }
+            publishProbe();
+            try {
+              await _fetchDetailTagsOnly(gallery, cancelToken: cancelToken);
+            } finally {
+              detailInFlight--;
               publishProbe();
-              try {
-                await _fetchDetailTagsOnly(gallery, multiParodyGids, cancelToken: cancelToken);
-              } finally {
-                detailInFlight--;
-                publishProbe();
-              }
-            } else {
-              _applyKnownSingleParodyVerdict(gallery, multiParodyGids);
             }
           }
+          await applyDetailVerdicts(gallery);
         } else {
           detailInFlight++;
           if (detailInFlight > maxDetailInFlight) {
@@ -303,7 +363,7 @@ class GalleryStatsRankService extends GetxService {
           }
           publishProbe();
           try {
-            ({GalleryEngagementStats stats, LinkedHashMap<String, List<GalleryTag>> tags})? result;
+            ({GalleryEngagementStats stats, LinkedHashMap<String, List<GalleryTag>> tags, String? uploader})? result;
             Object? lastError;
             for (int attempt = 0; attempt < _maxDetailAttempts; attempt++) {
               if (cancelToken?.isCancelled ?? false) {
@@ -331,19 +391,16 @@ class GalleryStatsRankService extends GetxService {
               return;
             }
             statsByGid[gallery.gid] = result.stats;
-            if (singleParodyOn) {
-              if (result.tags.isNotEmpty) {
-                gallery.tags = LinkedHashMap<String, List<GalleryTag>>.of(result.tags);
-                recordSingleParodyTags(gallery.gid, result.tags);
-                if (tagsAreMultiParody(result.tags)) {
-                  multiParodyGids.add(gallery.gid);
-                } else {
-                  multiParodyGids.remove(gallery.gid);
-                }
-              } else {
-                _applyKnownSingleParodyVerdict(gallery, multiParodyGids);
-              }
+            if (result.tags.isNotEmpty) {
+              /// 同一次详情页响应里的标签与上传者写回画廊：本地屏蔽规则（含账号 Hidden 同步组）
+              /// 与「仅单原作」都用这一份权威数据判定，不再额外请求 gdata。
+              gallery.tags = LinkedHashMap<String, List<GalleryTag>>.of(result.tags);
+              recordSingleParodyTags(gallery.gid, result.tags);
             }
+            if (result.uploader != null && result.uploader!.isNotEmpty) {
+              gallery.uploader = result.uploader;
+            }
+            await applyDetailVerdicts(gallery);
           } finally {
             detailInFlight--;
             publishProbe();
@@ -388,6 +445,9 @@ class GalleryStatsRankService extends GetxService {
     }
 
 
+    String? cacheKeyToRefresh;
+    final Set<int> knownRawGids = <int>{};
+
     try {
       if (scope == StatsRankScope.currentPage) {
         List<Gallery> books = List<Gallery>.from(currentPageGallerys ?? const []);
@@ -402,7 +462,7 @@ class GalleryStatsRankService extends GetxService {
         emitPartialRanked(force: true);
         await countPage(books);
       } else {
-        SearchConfig config = _resolveSearchConfig(scope: scope, searchConfig: searchConfig);
+        final SearchConfig config = resolvedConfig;
         final String windowKey = statsRankListWindowKey(
           timePresetKey: timePresetKey,
           publishedAfter: publishedAfter,
@@ -418,14 +478,13 @@ class GalleryStatsRankService extends GetxService {
 
         /// 同一个查询上次的列表先整块铺出来（本地有就立刻有格子），再去站点只补新书。
         final Set<int> alreadyListed = <int>{};
-        /// 上次列表页返回过的全部原始 gid（含被本地过滤掉的书）：整页都认识就直接停。
-        final Set<int> knownRawGids = <int>{};
         final CachedStatsSearchList? cached = statsSearchListStore.read(
           cacheKey,
           allowLegacyWindow: statsRankWindowAllowsLegacy(windowKey),
         );
         if (cached != null) {
           knownRawGids.addAll(cached.seenGids);
+          final List<Gallery> cachedInWindow = <Gallery>[];
           for (final Gallery gallery in cached.books) {
             knownRawGids.add(gallery.gid);
             if (!_inTimeRange(gallery, publishedAfter, publishedBefore)) {
@@ -434,6 +493,20 @@ class GalleryStatsRankService extends GetxService {
             if (!alreadyListed.add(gallery.gid)) {
               continue;
             }
+            cachedInWindow.add(gallery);
+          }
+          /// 缓存列表同样走共享过滤入口：缓存写入后账号 Hidden 同步下来的屏蔽规则可能变了，
+          /// 本次必须按当前规则重新过滤；缓存里没带标签的画廊随后由详情页补全后再判。
+          final List<Gallery> cachedKept = cachedInWindow.isEmpty
+              ? cachedInWindow
+              : await applySearchFilters(
+                  cachedInWindow,
+                  enableSingleParody: false,
+                  disableFilterForLanguage: disableFilterForLanguage,
+                  disableFilterForUploader: disableFilterForUploader,
+                  disableFilterForTags: skipSiteHiddenTagRules,
+                );
+          for (final Gallery gallery in cachedKept) {
             candidates.add(gallery);
             if (singleParodyOn && gallery.tags.isNotEmpty) {
               /// 缓存条目里带着上次取次数时顺回来的详情标签，直接复用判定。
@@ -448,7 +521,7 @@ class GalleryStatsRankService extends GetxService {
               .toList();
           log.info(
             'Stats rank: cached list hit ${cached.books.length} books, '
-            '${candidates.length} in window, '
+            '${cachedInWindow.length} in window -> ${cachedKept.length} after local filters, '
             '${needCount.length} of them still need counts',
           );
           emitProgress(force: true);
@@ -491,9 +564,10 @@ class GalleryStatsRankService extends GetxService {
             candidates.isNotEmpty &&
             maxPages == null &&
             maxCandidates == null) {
+          cacheKeyToRefresh = cacheKey;
           await statsSearchListStore.write(
             cacheKey,
-            List<Gallery>.of(candidates),
+            candidates.where((Gallery g) => !blockedGids.contains(g.gid)).toList(),
             seenGids: knownRawGids,
           );
         }
@@ -507,11 +581,27 @@ class GalleryStatsRankService extends GetxService {
         throw DioException(requestOptions: RequestOptions(), type: DioExceptionType.cancel, error: 'cancelled');
       }
 
-      List<RankedGallery> ranked = _buildRanked(candidates, statsByGid, metric, excludeGids: multiParodyGids);
+      if (cacheKeyToRefresh != null && candidates.isNotEmpty) {
+        /// 次数补齐后详情页顺带拿到的 tags/uploader 与命中屏蔽规则的 gid 一并回写缓存：
+        /// 下次命中缓存时不必再为屏蔽判定重抓详情页，被屏蔽的书也不再落盘。
+        await statsSearchListStore.write(
+          cacheKeyToRefresh,
+          candidates.where((Gallery g) => !blockedGids.contains(g.gid)).toList(),
+          seenGids: knownRawGids,
+        );
+      }
+
+      List<RankedGallery> ranked = _buildRanked(candidates, statsByGid, metric, excludeGids: excludedGids());
       onPartialRanked?.call(ranked);
       if (multiParodyGids.isNotEmpty) {
         log.info(
           'stats single-parody filter dropped ${multiParodyGids.length} multi-parody galleries of ${candidates.length}',
+        );
+      }
+      if (blockedGids.isNotEmpty) {
+        log.info(
+          'Stats rank local filter dropped ${blockedGids.length} blocked galleries of ${candidates.length} '
+          '(gids=${blockedGids.join(',')})',
         );
       }
 
@@ -734,19 +824,21 @@ class GalleryStatsRankService extends GetxService {
     }
     return (pages: scannedPages, maxInFlight: 1);
   }
-  Future<({GalleryEngagementStats stats, LinkedHashMap<String, List<GalleryTag>> tags})> _fetchOneNetwork(
+  Future<({GalleryEngagementStats stats, LinkedHashMap<String, List<GalleryTag>> tags, String? uploader})>
+      _fetchOneNetwork(
     Gallery gallery, {
     CancelToken? cancelToken,
   }) async {
-    ({GalleryEngagementStats stats, LinkedHashMap<String, List<GalleryTag>> tags}) parsed = await ehRequest
-        .requestDetailPage(
-          galleryUrl: gallery.galleryUrl.url,
-          thumbnailsPageIndex: 0,
-          useCacheIfAvailable: true,
-          cancelToken: cancelToken,
-          parser: EHSpiderParser.detailPage2EngagementStatsAndTags,
-        )
-        .timeout(const Duration(seconds: 15));
+    ({GalleryEngagementStats stats, LinkedHashMap<String, List<GalleryTag>> tags, String? uploader}) parsed =
+        await ehRequest
+            .requestDetailPage(
+              galleryUrl: gallery.galleryUrl.url,
+              thumbnailsPageIndex: 0,
+              useCacheIfAvailable: true,
+              cancelToken: cancelToken,
+              parser: EHSpiderParser.detailPage2EngagementStatsAndTags,
+            )
+            .timeout(const Duration(seconds: 15));
     await galleryEngagementStatsStore.put(gallery.gid, parsed.stats);
     return parsed;
   }
@@ -765,24 +857,22 @@ class GalleryStatsRankService extends GetxService {
     }
   }
 
-  /// 只补标签，不重新取次数（次数已命中缓存）。
-  Future<void> _fetchDetailTagsOnly(Gallery gallery, Set<int> multiParodyGids, {CancelToken? cancelToken}) async {
+  /// 只补标签与上传者，不重新取次数（次数已命中缓存）。
+  /// 结论（屏蔽规则 / 仅单原作）由调用方统一走 [applyDetailVerdicts] 收口。
+  Future<void> _fetchDetailTagsOnly(Gallery gallery, {CancelToken? cancelToken}) async {
     try {
-      LinkedHashMap<String, List<GalleryTag>> tags =
-          await ehRequest.requestDetailPage<LinkedHashMap<String, List<GalleryTag>>>(
+      ({LinkedHashMap<String, List<GalleryTag>> tags, String? uploader}) parsed =
+          await ehRequest.requestDetailPage<({LinkedHashMap<String, List<GalleryTag>> tags, String? uploader})>(
         galleryUrl: gallery.galleryUrl.url,
         cancelToken: cancelToken,
-        parser: EHSpiderParser.detailPage2Tags,
+        parser: EHSpiderParser.detailPage2TagsAndUploader,
       ).timeout(const Duration(seconds: 12));
-      if (tags.isEmpty) {
-        return;
+      if (parsed.tags.isNotEmpty) {
+        gallery.tags = LinkedHashMap<String, List<GalleryTag>>.of(parsed.tags);
+        recordSingleParodyTags(gallery.gid, parsed.tags);
       }
-      gallery.tags = LinkedHashMap<String, List<GalleryTag>>.of(tags);
-      recordSingleParodyTags(gallery.gid, tags);
-      if (tagsAreMultiParody(tags)) {
-        multiParodyGids.add(gallery.gid);
-      } else {
-        multiParodyGids.remove(gallery.gid);
+      if (gallery.uploader == null && (parsed.uploader?.isNotEmpty ?? false)) {
+        gallery.uploader = parsed.uploader;
       }
     } catch (e) {
       log.warning('Stats detail tags failed: ${gallery.gid}', e);
