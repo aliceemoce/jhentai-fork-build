@@ -60,6 +60,20 @@ Uint8List _webpVp8x(int width, int height) {
   ]);
 }
 
+Uint8List _webpVp8Lossy(int width, int height) {
+  // Layout of a 'VP8 ' chunk: fourcc(4) + size(4) + frame tag(3) +
+  // start code 9D 01 2A + width(2 LE, 14-bit) + height(2 LE, 14-bit).
+  return _bytes(<int>[
+    0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00,
+    0x57, 0x45, 0x42, 0x50,
+    0x56, 0x50, 0x38, 0x20, 0x00, 0x00, 0x00, 0x00,
+    0x70, 0x81, 0x0E,
+    0x9D, 0x01, 0x2A,
+    width & 0xFF, (width >> 8) & 0xFF,
+    height & 0xFF, (height >> 8) & 0xFF,
+  ]);
+}
+
 Uint8List _webpVp8l(int width, int height) {
   final int bits = ((width - 1) & 0x3FFF) | (((height - 1) & 0x3FFF) << 14);
   return _bytes(<int>[
@@ -94,6 +108,10 @@ void main() {
 
     test('JPEG SOF0', () {
       expect(ReadImageProbe.parseImageSize(_jpeg(1624, 2400)), const Size(1624, 2400));
+    });
+
+    test('WebP VP8 lossy size (format of real downloaded pages)', () {
+      expect(ReadImageProbe.parseImageSize(_webpVp8Lossy(1280, 1805)), const Size(1280, 1805));
     });
 
     test('WebP VP8X canvas size', () {
