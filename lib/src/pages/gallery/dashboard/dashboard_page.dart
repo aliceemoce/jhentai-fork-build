@@ -108,7 +108,14 @@ class DashboardPage extends BasePage {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               itemCount: state.ranklistGalleries.length,
-              itemBuilder: (_, index) => EHDashboardCard(gallery: state.ranklistGalleries[index], badge: _getRanklistBadge(index)),
+              itemBuilder: (_, index) => EHDashboardCard(
+                gallery: state.ranklistGalleries[index],
+                badge: _getRanklistBadge(index),
+                onTap: () => logic.openGalleryDetails(
+                  state.ranklistGalleries[index],
+                  onlineGalleryListProvider: () => state.ranklistGalleries,
+                ),
+              ),
               separatorBuilder: (_, __) => const VerticalDivider(),
               scrollCacheExtent: ScrollCacheExtent.pixels(2000),
             ).enableMouseDrag(withScrollBar: false).fadeIn(),
@@ -140,7 +147,13 @@ class DashboardPage extends BasePage {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               itemCount: state.popularGalleries.length,
-              itemBuilder: (_, index) => EHDashboardCard(gallery: state.popularGalleries[index]),
+              itemBuilder: (_, index) => EHDashboardCard(
+                gallery: state.popularGalleries[index],
+                onTap: () => logic.openGalleryDetails(
+                  state.popularGalleries[index],
+                  onlineGalleryListProvider: () => state.popularGalleries,
+                ),
+              ),
               separatorBuilder: (_, __) => const VerticalDivider(),
               scrollCacheExtent: ScrollCacheExtent.pixels(2000),
             ).enableMouseDrag(withScrollBar: false).fadeIn(),

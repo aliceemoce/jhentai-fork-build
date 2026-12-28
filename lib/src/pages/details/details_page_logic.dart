@@ -92,7 +92,16 @@ class DetailsPageArgument {
 
   final ({GalleryDetail galleryDetails, String apikey})? detailsPageInfo;
 
-  const DetailsPageArgument({required this.galleryUrl, this.gallery, this.detailsPageInfo});
+  /// Live list this gallery was opened from (home/search/favorite/...),
+  /// used by online reading to continue to the previous/next gallery.
+  final List<Gallery> Function()? onlineGalleryListProvider;
+
+  const DetailsPageArgument({
+    required this.galleryUrl,
+    this.gallery,
+    this.detailsPageInfo,
+    this.onlineGalleryListProvider,
+  });
 
   @override
   String toString() {
@@ -142,6 +151,7 @@ class DetailsPageLogic extends GetxController with LoginRequiredMixin, Scroll2To
     state.gallery = argument.gallery;
     state.galleryDetails = argument.detailsPageInfo?.galleryDetails;
     state.apikey = argument.detailsPageInfo?.apikey;
+    state.onlineGalleryListProvider = argument.onlineGalleryListProvider;
     if (state.galleryDetails != null) {
       galleryTitleService.rememberFromDetail(state.galleryDetails!);
     }
@@ -811,6 +821,7 @@ class DetailsPageLogic extends GetxController with LoginRequiredMixin, Scroll2To
           images: images,
           useSuperResolution: superResolutionService.get(archive.gid, SuperResolutionType.archive) != null,
           readDirection: readDirection,
+          adjacentGalleryFinder: (bool next) => findAdjacentArchive(archive.gid, next),
         ),
       );
     }
@@ -1167,6 +1178,8 @@ class DetailsPageLogic extends GetxController with LoginRequiredMixin, Scroll2To
           pageCount: state.galleryDetails?.pageCount ?? state.gallery?.pageCount ?? state.galleryMetadata!.pageCount,
           useSuperResolution: false,
           readDirection: webtoonReadDirection,
+          adjacentGalleryFinder: buildOnlineGalleryListFinder(state.onlineGalleryListProvider, state.galleryUrl.gid),
+          onlineGalleryListProvider: state.onlineGalleryListProvider,
         ),
       )?.whenComplete(() => Future.delayed(const Duration(milliseconds: 800))).whenComplete(() => updateSafely([readButtonId]));
       return;
@@ -1200,6 +1213,7 @@ class DetailsPageLogic extends GetxController with LoginRequiredMixin, Scroll2To
         pageCount: gallery.pageCount,
         useSuperResolution: superResolutionService.get(state.galleryUrl.gid, SuperResolutionType.gallery) != null,
         readDirection: webtoonReadDirection,
+        adjacentGalleryFinder: (bool next) => findAdjacentDownloadedGallery(gallery.gid, next),
       ),
     )?.whenComplete(() => Future.delayed(const Duration(milliseconds: 800))).whenComplete(() => updateSafely([readButtonId]));
   }

@@ -80,7 +80,11 @@ class DesktopThumbnailSearchPageTabLogic extends BasePageLogic with SearchPageLo
   @override
   void handleTapGalleryCard(Gallery gallery) async {
     state.searchFieldFocusNode.unfocus();
-    final argument = DetailsPageArgument(galleryUrl: gallery.galleryUrl, gallery: gallery);
+    final argument = DetailsPageArgument(
+      galleryUrl: gallery.galleryUrl,
+      gallery: gallery,
+      onlineGalleryListProvider: () => state.galleries,
+    );
     Get.to(
       () => DetailsPage(argument: argument).withEscOrFifthButton2BackLeftRoute(),
       id: left,

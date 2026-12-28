@@ -25,6 +25,9 @@ class DetailsPageState with Scroll2TopStateMixin {
   String? copyRighter;
 
   int nextPageIndexToLoadThumbnails = 1;
+
+  /// Live list of the page this gallery was opened from, for online continuous reading.
+  List<Gallery> Function()? onlineGalleryListProvider;
   LoadingState loadingState = LoadingState.idle;
   LoadingState loadingThumbnailsState = LoadingState.idle;
   LoadingState favoriteState = LoadingState.idle;

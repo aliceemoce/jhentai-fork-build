@@ -727,9 +727,19 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
   }
 
   void handleTapGalleryCard(Gallery gallery) async {
+    openGalleryDetails(gallery, onlineGalleryListProvider: () => state.galleries);
+  }
+
+  /// Opens details while remembering the live source list so online reading can
+  /// continue to the previous/next gallery when turning past the first/last page.
+  void openGalleryDetails(Gallery gallery, {List<Gallery> Function()? onlineGalleryListProvider}) {
     toRoute(
       Routes.details,
-      arguments: DetailsPageArgument(galleryUrl: gallery.galleryUrl, gallery: gallery),
+      arguments: DetailsPageArgument(
+        galleryUrl: gallery.galleryUrl,
+        gallery: gallery,
+        onlineGalleryListProvider: onlineGalleryListProvider,
+      ),
     );
   }
 

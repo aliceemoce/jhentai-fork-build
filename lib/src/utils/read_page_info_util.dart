@@ -4,8 +4,13 @@ import 'package:collection/collection.dart';
 
 import '../database/database.dart';
 import '../enum/config_enum.dart';
+import '../exception/eh_site_exception.dart';
+import '../model/gallery.dart';
+import '../model/gallery_detail.dart';
 import '../model/gallery_image.dart';
+import '../model/gallery_url.dart';
 import '../model/read_page_info.dart';
+import '../network/eh_request.dart';
 import '../service/archive_download_service.dart';
 import '../service/gallery_download/download_path_resolver.dart';
 import '../service/gallery_download_service.dart';
@@ -16,6 +21,7 @@ import '../service/read_progress_service.dart';
 import '../service/super_resolution_service.dart';
 import '../setting/read_setting.dart';
 import 'convert_util.dart';
+import 'eh_spider_parser.dart';
 import 'google_drive_cloud_path.dart';
 import 'neeview_reading_util.dart';
 
@@ -108,6 +114,127 @@ Future<ReadPageInfo> buildLocalGalleryReadPageInfo(LocalGallery gallery, {int? i
     useSuperResolution: false,
     adjacentGalleryFinder: (bool next) => findAdjacentLocalGallery(gallery.path, next),
   );
+}
+
+/// Builds [ReadPageInfo] for an online gallery opened from a list (home/search/
+/// favorite/popular/watched/stats). The list provider is read at call time so
+/// galleries loaded later by loadMore are reachable too.
+Future<ReadPageInfo> buildOnlineGalleryReadPageInfo(
+  Gallery gallery, {
+  List<Gallery> Function()? onlineGalleryListProvider,
+  int initialIndex = 0,
+}) async {
+  int? pageCount = gallery.pageCount;
+  if (pageCount == null || pageCount <= 0) {
+    pageCount = await _requestOnlineGalleryPageCount(gallery.galleryUrl);
+  }
+
+  return ReadPageInfo(
+    mode: ReadMode.online,
+    gid: gallery.gid,
+    token: gallery.token,
+    galleryTitle: gallery.title,
+    galleryUrl: gallery.galleryUrl.url,
+    initialIndex: initialIndex,
+    readProgressRecordStorageKey: gallery.gid.toString(),
+    pageCount: pageCount,
+    useSuperResolution: false,
+    readDirection: isWebtoonGallery(gallery.tags) ? ReadDirection.top2bottomList : null,
+    adjacentGalleryFinder: buildOnlineGalleryListFinder(onlineGalleryListProvider, gallery.gid),
+    onlineGalleryListProvider: onlineGalleryListProvider,
+  );
+}
+
+Future<int> _requestOnlineGalleryPageCount(GalleryUrl galleryUrl) async {
+  Future<int> request(GalleryUrl url) async {
+    final ({GalleryDetail galleryDetails, String apikey}) detailPageInfo =
+        await ehRequest.requestDetailPage<({GalleryDetail galleryDetails, String apikey})>(
+      galleryUrl: url.url,
+      parser: EHSpiderParser.detailPage2GalleryAndDetailAndApikey,
+    );
+    return detailPageInfo.galleryDetails.pageCount;
+  }
+
+  try {
+    return await request(galleryUrl);
+  } on EHSiteException catch (e) {
+    if (e.message.startsWith('Mirror unavailable')) {
+      rethrow;
+    }
+    return request(galleryUrl.copyWith(isEH: !galleryUrl.isEH));
+  }
+}
+
+/// Finder for online reading: the previous/next gallery is the one next to
+/// [currentGid] in the live list returned by [onlineGalleryListProvider].
+AdjacentGalleryFinder? buildOnlineGalleryListFinder(
+  List<Gallery> Function()? onlineGalleryListProvider,
+  int currentGid,
+) {
+  if (onlineGalleryListProvider == null) {
+    return null;
+  }
+  return (bool next) => _findNextOnlineGallery(onlineGalleryListProvider, currentGid, next);
+}
+
+AdjacentGallery? _findNextOnlineGallery(
+  List<Gallery> Function() onlineGalleryListProvider,
+  int currentGid,
+  bool next,
+) {
+  final List<Gallery> galleries = onlineGalleryListProvider();
+  final int index = galleries.indexWhere((Gallery gallery) => gallery.gid == currentGid);
+  if (index == -1) {
+    return null;
+  }
+  return _findOnlineCandidateFromIndex(
+    onlineGalleryListProvider,
+    galleries,
+    index + (next ? 1 : -1),
+    next,
+    visited: <int>{currentGid},
+  );
+}
+
+AdjacentGallery? _findOnlineCandidateFromIndex(
+  List<Gallery> Function() onlineGalleryListProvider,
+  List<Gallery> galleries,
+  int startIndex,
+  bool next, {
+  required Set<int> visited,
+}) {
+  for (int i = startIndex; i >= 0 && i < galleries.length; i += next ? 1 : -1) {
+    final Gallery candidate = galleries[i];
+    if (!visited.add(candidate.gid) || candidate.isExpunged) {
+      continue;
+    }
+    return AdjacentGallery(
+      title: candidate.title,
+      loadReadPageInfo: () async {
+        ReadPageInfo? readPageInfo;
+        try {
+          readPageInfo = await buildOnlineGalleryReadPageInfo(
+            candidate,
+            onlineGalleryListProvider: onlineGalleryListProvider,
+            initialIndex: 0,
+          );
+        } catch (e, s) {
+          log.info('Load online adjacent gallery failed: gid=${candidate.gid} title=${candidate.title}', e, s);
+        }
+        if (readPageInfo != null && readPageInfo.pageCount > 0) {
+          return readPageInfo;
+        }
+        return _findOnlineCandidateFromIndex(
+          onlineGalleryListProvider,
+          galleries,
+          i + (next ? 1 : -1),
+          next,
+          visited: visited,
+        )?.loadReadPageInfo();
+      },
+    );
+  }
+  return null;
 }
 
 /// Galleries are ordered as they are displayed in download page: group by group, and continue with the adjacent group at

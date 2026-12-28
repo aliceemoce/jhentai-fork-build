@@ -1,3 +1,4 @@
+import 'gallery.dart';
 import 'gallery_image.dart';
 
 import '../setting/read_setting.dart';
@@ -52,6 +53,10 @@ class ReadPageInfo {
   /// Used to switch to the previous or next gallery in read page, null if not supported
   AdjacentGalleryFinder? adjacentGalleryFinder;
 
+  /// Live gallery list the online read page was opened from (home/search/favorite/...).
+  /// Read at switch time so galleries loaded later by loadMore are included.
+  final List<Gallery> Function()? onlineGalleryListProvider;
+
   ReadPageInfo({
     required this.mode,
     this.gid,
@@ -66,5 +71,6 @@ class ReadPageInfo {
     required this.useSuperResolution,
     this.readDirection,
     this.adjacentGalleryFinder,
+    this.onlineGalleryListProvider,
   }) : currentImageIndex = initialIndex;
 }

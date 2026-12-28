@@ -988,7 +988,10 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
       }
       toRoute(
         Routes.details,
-        arguments: DetailsPageArgument(galleryUrl: target),
+        arguments: DetailsPageArgument(
+          galleryUrl: target,
+          onlineGalleryListProvider: info.mode == ReadMode.online ? info.onlineGalleryListProvider : null,
+        ),
         preventDuplicates: false,
         id: fullScreen,
       );
@@ -1087,8 +1090,26 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
   ///
   /// The first try only shows which gallery is the previous or next one, and trying again switches to it, so that users won't leave
   /// current gallery by accident.
-  void handleTurnPageBeyondBoundary(bool next) {
+  ///
+  /// Online galleries opened from a list (home/search/favorite/...) have no
+  /// download list, so turning past the boundary directly opens the adjacent
+  /// gallery in that source list. [fromDrag] keeps overscroll drag safe.
+  void handleTurnPageBeyondBoundary(bool next, {bool fromDrag = false}) {
     if (!canSwitchGallery || _isLoadingAdjacentGallery || isSwitchingGallery) {
+      return;
+    }
+
+    final AdjacentGallery? adjacent = state.readPageInfo.adjacentGalleryFinder!.call(next);
+
+    if (state.readPageInfo.mode == ReadMode.online && !fromDrag) {
+      _lastTurnPageBeyondBoundaryTime = DateTime.now();
+      if (adjacent != null) {
+        _switchGallery(adjacent);
+      } else {
+        state.switchGalleryHint = SwitchGalleryHint(next: next, gallery: null);
+        updateSafely([switchGalleryHintId]);
+        _hideSwitchGalleryHintLater();
+      }
       return;
     }
 
@@ -1107,7 +1128,7 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
       return;
     }
 
-    state.switchGalleryHint = SwitchGalleryHint(next: next, gallery: state.readPageInfo.adjacentGalleryFinder!.call(next));
+    state.switchGalleryHint = SwitchGalleryHint(next: next, gallery: adjacent);
     updateSafely([switchGalleryHintId]);
     _hideSwitchGalleryHintLater();
   }
@@ -1132,7 +1153,7 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
       double dragOverscroll = _dragOverscroll;
       _dragOverscroll = 0;
       if (dragOverscroll.abs() >= 40) {
-        handleTurnPageBeyondBoundary(dragOverscroll > 0);
+        handleTurnPageBeyondBoundary(dragOverscroll > 0, fromDrag: true);
       }
     }
   }

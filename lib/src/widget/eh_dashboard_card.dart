@@ -16,8 +16,9 @@ import '../utils/route_util.dart';
 class EHDashboardCard extends StatefulWidget {
   final Gallery gallery;
   final String? badge;
+  final VoidCallback? onTap;
 
-  const EHDashboardCard({Key? key, required this.gallery, this.badge}) : super(key: key);
+  const EHDashboardCard({Key? key, required this.gallery, this.badge, this.onTap}) : super(key: key);
 
   @override
   State<EHDashboardCard> createState() => _EHDashboardCardState();
@@ -32,10 +33,12 @@ class _EHDashboardCardState extends State<EHDashboardCard> {
       borderRadius: BorderRadius.circular(6),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => toRoute(
-          Routes.details,
-          arguments: DetailsPageArgument(galleryUrl: widget.gallery.galleryUrl, gallery: widget.gallery),
-        ),
+        onTap: () => widget.onTap != null
+            ? widget.onTap!()
+            : toRoute(
+                Routes.details,
+                arguments: DetailsPageArgument(galleryUrl: widget.gallery.galleryUrl, gallery: widget.gallery),
+              ),
 
         /// show info after image load success
         child: Stack(

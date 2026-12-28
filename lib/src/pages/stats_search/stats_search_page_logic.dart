@@ -548,8 +548,11 @@ class StatsSearchPageLogic extends GetxController {
   void openGalleryDetails(Gallery gallery) {
     toRoute(
       Routes.details,
-      arguments:
-          DetailsPageArgument(galleryUrl: gallery.galleryUrl, gallery: gallery),
+      arguments: DetailsPageArgument(
+        galleryUrl: gallery.galleryUrl,
+        gallery: gallery,
+        onlineGalleryListProvider: () => state.rankedGallerys.map((RankedGallery ranked) => ranked.gallery).toList(),
+      ),
       preventDuplicates: false,
     );
   }
