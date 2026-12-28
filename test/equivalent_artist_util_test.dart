@@ -2,8 +2,24 @@ import 'dart:collection';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jhentai/src/database/database.dart';
+import 'package:jhentai/src/model/gallery.dart';
+import 'package:jhentai/src/model/gallery_image.dart';
 import 'package:jhentai/src/model/gallery_tag.dart';
+import 'package:jhentai/src/model/gallery_url.dart';
 import 'package:jhentai/src/utils/equivalent_artist_util.dart';
+
+Gallery _gallery(String title, {int gid = 1}) => Gallery(
+      galleryUrl: GalleryUrl(isEH: true, gid: gid, token: 'abcdefghij'),
+      title: title,
+      category: 'Doujinshi',
+      cover: GalleryImage(url: 'https://example.com/cover.jpg'),
+      pageCount: 20,
+      rating: 4.5,
+      hasRated: false,
+      publishTime: '2026-12-28 00:00:00',
+      isExpunged: false,
+      tags: LinkedHashMap(),
+    );
 
 GalleryTag _tag(String namespace, String key, {bool equivalent = false}) =>
     GalleryTag(tagData: TagData(namespace: namespace, key: key), isEquivalent: equivalent);
@@ -163,6 +179,79 @@ void main() {
       final GalleryTag tag = _tag('artist', 'someone');
       expect(tag.toJson().containsKey('isEquivalent'), isFalse);
       expect(GalleryTag.fromJson(tag.toJson()).isEquivalent, isFalse);
+    });
+  });
+
+  group('equivalentArtistBracketKeyword / parseEquivalentArtistBracketKeywords（框写法 [名字]）', () {
+    test('关键词是带方括号的名字', () {
+      expect(equivalentArtistBracketKeyword('Mitora'), '[Mitora]');
+      expect(equivalentArtistBracketKeyword(' ノベジカズヲ '), '[ノベジカズヲ]');
+    });
+
+    test('纯方括号词解析为名字列表，其余关键词返回 null', () {
+      expect(parseEquivalentArtistBracketKeywords('[Mitora]'), ['Mitora']);
+      expect(parseEquivalentArtistBracketKeywords('  [A]   [B] '), ['A', 'B']);
+      expect(parseEquivalentArtistBracketKeywords('"Mitora"'), isNull);
+      expect(parseEquivalentArtistBracketKeywords('artist:"mitora\$"'), isNull);
+      expect(parseEquivalentArtistBracketKeywords('title:"Mitora"'), isNull);
+      expect(parseEquivalentArtistBracketKeywords('[A] extra'), isNull);
+      expect(parseEquivalentArtistBracketKeywords(''), isNull);
+      expect(parseEquivalentArtistBracketKeywords(null), isNull);
+      expect(parseEquivalentArtistBracketKeywords('[]'), isNull);
+    });
+  });
+
+  group('titleHasBracketedArtistName（标题里必须真的带框）', () {
+    test('方括号/圆括号/全角括号整组等于名字才命中', () {
+      expect(titleHasBracketedArtistName('[Mitora] Afternoon with her [AI Generated]', 'Mitora'), isTrue);
+      expect(titleHasBracketedArtistName('Afternoon [Mitora]', 'Mitora'), isTrue);
+      expect(titleHasBracketedArtistName('[Hyper Houbokujou (Hitsujinx)] Noble', 'Hitsujinx'), isTrue);
+      expect(titleHasBracketedArtistName('［Mitora］ Afternoon', 'Mitora'), isTrue);
+      expect(titleHasBracketedArtistName('[mitora] Afternoon', 'Mitora'), isTrue);
+    });
+
+    test('标题不带框、框里是别的名字、只出现在普通文字里都不算', () {
+      expect(titleHasBracketedArtistName('Mitora - Afternoon', 'Mitora'), isFalse);
+      expect(titleHasBracketedArtistName('[Mitora2] Afternoon', 'Mitora'), isFalse);
+      expect(titleHasBracketedArtistName('Various [AI Generated] Mitora', 'Mitora'), isFalse);
+      expect(titleHasBracketedArtistName('[Circle] Mitora', 'Mitora'), isFalse);
+      expect(titleHasBracketedArtistName('[Mitora]', ''), isFalse);
+    });
+  });
+
+  group('filterGalleriesByEquivalentArtistBracket（搜索结果按框本地过滤）', () {
+    test('只保留标题带该名字框的画廊', () {
+      final List<Gallery> galleries = [
+        _gallery('[Mitora] Afternoon with her', gid: 1),
+        _gallery('Mitora - Afternoon', gid: 2),
+        _gallery('Various [AI Generated] Mitora', gid: 3),
+        _gallery('[Hyper Houbokujou (Mitora)] Noble', gid: 4),
+        _gallery('[Mitora2] Another', gid: 5),
+      ];
+
+      final List<Gallery> filtered = filterGalleriesByEquivalentArtistBracket(galleries, '[Mitora]', (Gallery g) => g.title);
+      expect(filtered.map((g) => g.gid).toList(), [1, 4]);
+    });
+
+    test('非纯方括号关键词原样放行', () {
+      final List<Gallery> galleries = [
+        _gallery('[Mitora] A', gid: 1),
+        _gallery('Mitora B', gid: 2),
+      ];
+      expect(filterGalleriesByEquivalentArtistBracket(galleries, 'artist:"mitora\$"', (Gallery g) => g.title), hasLength(2));
+      expect(filterGalleriesByEquivalentArtistBracket(galleries, '"Mitora"', (Gallery g) => g.title), hasLength(2));
+      expect(filterGalleriesByEquivalentArtistBracket(galleries, null, (Gallery g) => g.title), hasLength(2));
+    });
+
+    test('多个方括号词要求全部命中', () {
+      final List<Gallery> galleries = [
+        _gallery('[A] [B] x', gid: 1),
+        _gallery('[A] only', gid: 2),
+      ];
+      expect(
+        filterGalleriesByEquivalentArtistBracket(galleries, '[A] [B]', (Gallery g) => g.title).map((g) => g.gid).toList(),
+        [1],
+      );
     });
   });
 }

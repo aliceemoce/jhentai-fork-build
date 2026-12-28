@@ -27,6 +27,7 @@ import '../../routes/routes.dart';
 import '../../setting/user_setting.dart';
 import '../../setting/mirror_download_setting.dart';
 import '../../utils/eh_spider_parser.dart';
+import '../../utils/equivalent_artist_util.dart';
 import '../../utils/gallery_card_download_menu_util.dart';
 import '../../service/tag_translation_service.dart';
 import '../../service/gallery_download_service.dart';
@@ -1074,7 +1075,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
       return newGallerys;
     }
 
-    return applySearchFilters(
+    final List<Gallery> filtered = await applySearchFilters(
       newGallerys,
       enableSingleParody: enableSingleParody ?? preferenceSetting.onlySingleParody.value,
       disableFilterForLanguage: state.searchConfig.disableFilterForLanguage,
@@ -1084,6 +1085,10 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
       // postHandleNewGalleries 已翻译过，避免同一批标签翻两遍拖卡
       skipTagTranslate: true,
     );
+
+    /// 等效作者标签搜索关键词是「框」写法 `[名字]`：站点会把方括号当分隔符，
+    /// 结果里混有标题不带框的（只按标签/普通文字命中的）画廊，这里按标题本地过滤。
+    return filterGalleriesByEquivalentArtistBracket(filtered, state.searchConfig.keyword, (Gallery gallery) => gallery.title);
   }
 
   Future<void> _translateGalleryTagsIfNeeded(List<Gallery> galleries) async {

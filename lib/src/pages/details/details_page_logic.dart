@@ -973,6 +973,7 @@ class DetailsPageLogic extends GetxController with LoginRequiredMixin, Scroll2To
         apikey: state.apikey!,
         voteStatus: tag.voteStatus,
         onTagVoted: (bool isVoted, bool isCancel) => onTagVoted(tag, isVoted, isCancel),
+        isEquivalentArtist: tag.isEquivalent,
       ));
     } else {
       EHTagBottomSheet.show(
@@ -982,6 +983,7 @@ class DetailsPageLogic extends GetxController with LoginRequiredMixin, Scroll2To
         apikey: state.apikey!,
         voteStatus: tag.voteStatus,
         onTagVoted: (bool isVoted, bool isCancel) => onTagVoted(tag, isVoted, isCancel),
+        isEquivalentArtist: tag.isEquivalent,
       );
     }
   }

@@ -18,6 +18,7 @@ import 'package:jhentai/src/pages/details/comment/eh_comment.dart';
 import 'package:jhentai/src/pages/download/download_base_page.dart';
 import 'package:jhentai/src/routes/routes.dart';
 import 'package:jhentai/src/service/archive_download_service.dart';
+import 'package:jhentai/src/utils/equivalent_artist_util.dart';
 import 'package:jhentai/src/utils/uuid_util.dart';
 import 'package:jhentai/src/widget/eh_alert_dialog.dart';
 import 'package:jhentai/src/widget/eh_gallery_detail_dialog.dart';
@@ -1412,13 +1413,15 @@ class DetailsPage extends StatelessWidget with Scroll2TopPageMixin {
         .map(
           (tag) => EHTag(
             tag: tag,
-            // 等效作者标签不是站点真实标签：点击按关键词搜索（`artist:"x$"` 查不到它），不弹投票框
+            // 等效作者标签不是站点真实标签：点击按标题「框」关键词 `[名字]` 搜索
+            // （`artist:"x$"` 查不到它；结果再由搜索页按标题方括号本地过滤）；
+            // 右键/长按仍打开标签对话框，但只保留等效作者可用的「每日下载 / 下载该作者全部」。
             onTap: (tag) => newSearch(
-              keyword: tag.isEquivalent ? '"${tag.tagData.key}"' : '${tag.tagData.namespace}:"${tag.tagData.key}\$"',
+              keyword: tag.isEquivalent ? equivalentArtistBracketKeyword(tag.tagData.key) : '${tag.tagData.namespace}:"${tag.tagData.key}\$"',
               forceNewRoute: true,
             ),
-            onSecondaryTap: tag.isEquivalent ? null : (tag, _) => logic.showTagDialog(tag),
-            onLongPress: tag.isEquivalent ? null : (tag, _) => logic.showTagDialog(tag),
+            onSecondaryTap: (tag, _) => logic.showTagDialog(tag),
+            onLongPress: (tag, _) => logic.showTagDialog(tag),
             showTagStatus: preferenceSetting.showGalleryTagVoteStatus.isTrue && !tag.isEquivalent,
           ),
         )

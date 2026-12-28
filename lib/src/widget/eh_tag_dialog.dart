@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:jhentai/src/config/ui_config.dart';
 import 'package:jhentai/src/model/gallery_tag.dart';
+import 'package:jhentai/src/utils/equivalent_artist_util.dart';
 import 'package:jhentai/src/utils/keyword_auto_download_util.dart';
 import 'package:jhentai/src/utils/route_util.dart';
 import 'package:jhentai/src/widget/eh_tag_dialog_desktop_actions.dart';
@@ -18,6 +19,11 @@ class EHTagDialog extends StatefulWidget {
   final EHTagVoteStatus? voteStatus;
   final OnTagVoted? onTagVoted;
 
+  /// 标题首括号推导的虚拟等效作者标签（F93）：不是站点真实标签，
+  /// 不提供站点投票 / 收藏 / 隐藏 / 标签集，只保留等效作者可用的
+  /// 「加入每日下载」「下载该作者全部」（关键词用「框」写法 `[名字]`）。
+  final bool isEquivalentArtist;
+
   const EHTagDialog({
     Key? key,
     required this.tagData,
@@ -26,6 +32,7 @@ class EHTagDialog extends StatefulWidget {
     required this.apikey,
     this.voteStatus,
     this.onTagVoted,
+    this.isEquivalentArtist = false,
   }) : super(key: key);
 
   @override
@@ -67,6 +74,35 @@ class _EHTagDialogState extends State<EHTagDialog> with EHTagVoteLogicMixin<EHTa
 
   @override
   Widget build(BuildContext context) {
+    if (widget.isEquivalentArtist) {
+      return Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              EHTagDialogHeader(
+                tagData: tagData,
+                showCloseButton: true,
+                copyText: _forkKeyword,
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  'equivalentArtistTagHint'.tr,
+                  style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+                ),
+              ),
+              const Divider(height: 1),
+              const SizedBox(height: 4),
+              _buildForkExtraActions(),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 400, maxHeight: 500),
@@ -115,6 +151,16 @@ class _EHTagDialogState extends State<EHTagDialog> with EHTagVoteLogicMixin<EHTa
     );
   }
 
+  /// 真实标签：`namespace:"key$"`；等效作者标签：标题「框」写法 `[名字]`。
+  String get _forkKeyword => widget.isEquivalentArtist
+      ? equivalentArtistBracketKeyword(tagData.key)
+      : KeywordAutoDownloadUtil.buildTagSearchKeyword(tagData);
+
+  /// 每日下载列表里显示的名字：真实标签优先译文名，等效作者用括号里的原名。
+  String get _forkName => widget.isEquivalentArtist
+      ? tagData.key
+      : ((tagData.tagName?.trim().isNotEmpty == true) ? tagData.tagName!.trim() : tagData.key);
+
   Widget _buildForkExtraActions() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
@@ -129,7 +175,7 @@ class _EHTagDialogState extends State<EHTagDialog> with EHTagVoteLogicMixin<EHTa
   }
 
   Widget _buildAddToDailyAutoDownloadButton() {
-    final keyword = KeywordAutoDownloadUtil.buildTagSearchKeyword(tagData);
+    final keyword = _forkKeyword;
     final added = KeywordAutoDownloadUtil.containsKeyword(keyword);
     return Tooltip(
       message: added ? 'removeFromDailyAutoDownload'.tr : 'addToDailyAutoDownload'.tr,
@@ -169,20 +215,15 @@ class _EHTagDialogState extends State<EHTagDialog> with EHTagVoteLogicMixin<EHTa
   }
 
   Future<bool> _toggleDailyAutoDownload() async {
-    final keyword = KeywordAutoDownloadUtil.buildTagSearchKeyword(tagData);
-    final name = (tagData.tagName?.trim().isNotEmpty == true) ? tagData.tagName!.trim() : tagData.key;
-    return KeywordAutoDownloadUtil.toggleKeywordInDailyAutoDownload(keyword: keyword, displayName: name);
+    return KeywordAutoDownloadUtil.toggleKeywordInDailyAutoDownload(keyword: _forkKeyword, displayName: _forkName);
   }
 
   Future<void> _downloadAllForTag() async {
-    final keyword = KeywordAutoDownloadUtil.buildTagSearchKeyword(tagData);
-    final name = (tagData.tagName?.trim().isNotEmpty == true) ? tagData.tagName!.trim() : tagData.key;
-
     backRoute();
 
     await KeywordAutoDownloadUtil.downloadAllMatchingKeyword(
-      keyword: keyword,
-      displayName: name,
+      keyword: _forkKeyword,
+      displayName: _forkName,
       confirmTitleKey: 'downloadAllForTag',
       runningTitleKey: 'downloadAllForTagRunning',
       cancelledTitleKey: 'downloadAllForTagCancelled',

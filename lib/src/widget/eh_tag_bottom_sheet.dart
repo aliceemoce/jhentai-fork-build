@@ -4,6 +4,7 @@ import 'package:jhentai/src/widget/eh_tag_dialog_mobile_actions.dart';
 
 import '../database/database.dart';
 import '../model/gallery_tag.dart';
+import '../utils/equivalent_artist_util.dart';
 import 'eh_tag_dialog_shared.dart';
 
 /// Modal bottom sheet for tag details on mobile.
@@ -15,6 +16,9 @@ class EHTagBottomSheet extends StatefulWidget {
   final EHTagVoteStatus? voteStatus;
   final OnTagVoted? onTagVoted;
 
+  /// 等效作者标签：不是站点真实标签，不显示站点投票 / 收藏 / 隐藏 / 标签集。
+  final bool isEquivalentArtist;
+
   const EHTagBottomSheet({
     Key? key,
     required this.tagData,
@@ -23,6 +27,7 @@ class EHTagBottomSheet extends StatefulWidget {
     required this.apikey,
     this.voteStatus,
     this.onTagVoted,
+    this.isEquivalentArtist = false,
   }) : super(key: key);
 
   static Future<void> show({
@@ -32,6 +37,7 @@ class EHTagBottomSheet extends StatefulWidget {
     required String apikey,
     EHTagVoteStatus? voteStatus,
     OnTagVoted? onTagVoted,
+    bool isEquivalentArtist = false,
   }) {
     return showModalBottomSheet(
       context: Get.context!,
@@ -44,6 +50,7 @@ class EHTagBottomSheet extends StatefulWidget {
         apikey: apikey,
         voteStatus: voteStatus,
         onTagVoted: onTagVoted,
+        isEquivalentArtist: isEquivalentArtist,
       ),
     );
   }
@@ -87,6 +94,29 @@ class _EHTagBottomSheetState extends State<EHTagBottomSheet> with EHTagVoteLogic
 
   @override
   Widget build(BuildContext context) {
+    if (widget.isEquivalentArtist) {
+      return SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            EHTagDialogHeader(
+              tagData: tagData,
+              copyText: equivalentArtistBracketKeyword(tagData.key),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Text(
+                'equivalentArtistTagHint'.tr,
+                style: TextStyle(fontSize: 12, color: Theme.of(context).hintColor),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.7),
       child: SafeArea(

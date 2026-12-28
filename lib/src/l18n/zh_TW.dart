@@ -833,6 +833,7 @@ favnote：配對收藏備註
       'brokenExtraScanPathHint': '你的預設本機畫廊路徑似乎已經損壞，本機畫廊可能無法被識別',
       'useJH2UpdateGallery': '使用JH服務器加速畫廊更新',
       'addToDailyAutoDownload': '加入每日下載',
+      'equivalentArtistTagHint': '由標題首括號推導的等效作者標籤（非站點真實標籤），不提供站點投票 / 收藏 / 隱藏；下方「加入每日下載」「下載該標籤全部」按標題裡的方括號 [名字] 過濾。',
       'addedToDailyAutoDownload': '已加入每日下載',
       'removeFromDailyAutoDownload': '從每日下載移除',
       'removedFromDailyAutoDownload': '已從每日下載移除',

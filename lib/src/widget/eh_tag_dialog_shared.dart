@@ -453,7 +453,11 @@ class EHTagDialogHeader extends StatelessWidget {
   final TagData tagData;
   final bool showCloseButton;
 
-  const EHTagDialogHeader({Key? key, required this.tagData, this.showCloseButton = false}) : super(key: key);
+  /// 点击标题复制的文本；默认 `namespace:"key"`（真实标签的精确搜索写法）。
+  /// 等效作者标签传「框」关键词 `[名字]`。
+  final String? copyText;
+
+  const EHTagDialogHeader({Key? key, required this.tagData, this.showCloseButton = false, this.copyText}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -467,7 +471,7 @@ class EHTagDialogHeader extends StatelessWidget {
               children: [
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => FlutterClipboard.copy('${tagData.namespace}:"${tagData.key}"').then((_) => toast('hasCopiedToClipboard'.tr)),
+                  onTap: () => FlutterClipboard.copy(copyText ?? '${tagData.namespace}:"${tagData.key}"').then((_) => toast('hasCopiedToClipboard'.tr)),
                   child: Text(
                     '${tagData.namespace}:${tagData.key}',
                     style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),

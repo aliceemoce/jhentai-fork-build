@@ -830,6 +830,7 @@ class ru_RU {
       'brokenExtraScanPathHint': 'Похоже, ваш путь к локальным галереям поврежден, локальные галереи могут не распознаваться',
       'useJH2UpdateGallery': 'Use JH server to accelerate gallery updates',
       'addToDailyAutoDownload': 'Add to Daily Auto Download',
+      'equivalentArtistTagHint': 'Virtual artist tag inferred from the leading bracket in the title (not a real site tag): site vote / follow / hide are unavailable. The actions below filter by the bracketed name [Name] in titles.',
       'addedToDailyAutoDownload': 'Added to Daily Auto Download',
       'removeFromDailyAutoDownload': 'Remove from Daily Auto Download',
       'removedFromDailyAutoDownload': 'Removed from Daily Auto Download',

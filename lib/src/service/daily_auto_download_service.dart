@@ -24,6 +24,7 @@ import 'package:jhentai/src/setting/download_setting.dart';
 import 'package:jhentai/src/setting/user_setting.dart';
 import 'package:jhentai/src/utils/convert_util.dart';
 import 'package:jhentai/src/utils/eh_spider_parser.dart';
+import 'package:jhentai/src/utils/equivalent_artist_util.dart';
 import 'package:jhentai/src/utils/single_parody_filter_util.dart';
 import 'package:intl/intl.dart';
 import 'package:retry/retry.dart';
@@ -513,7 +514,7 @@ class DailyAutoDownloadService with JHLifeCircleBeanErrorCatch implements JHLife
         parser: EHSpiderParser.galleryPage2GalleryPageInfo,
       );
 
-      final filtered = await _filterGalleries(galleryPage.galleries, filters: filters);
+      final filtered = await _filterGalleries(galleryPage.galleries, filters: filters, keyword: config.keyword);
       for (final gallery in filtered) {
         if (!seen.add(gallery.gid)) {
           continue;
@@ -558,7 +559,7 @@ class DailyAutoDownloadService with JHLifeCircleBeanErrorCatch implements JHLife
         parser: EHSpiderParser.galleryPage2GalleryPageInfo,
       );
 
-      final filtered = await _filterGalleries(galleryPage.galleries, filters: filters);
+      final filtered = await _filterGalleries(galleryPage.galleries, filters: filters, keyword: config.keyword);
       for (final gallery in filtered) {
         if (!seen.add(gallery.gid)) {
           continue;
@@ -581,6 +582,7 @@ class DailyAutoDownloadService with JHLifeCircleBeanErrorCatch implements JHLife
   Future<List<Gallery>> _filterGalleries(
     List<Gallery> galleries, {
     required DailyAutoDownloadSearchFilters filters,
+    String? keyword,
   }) async {
     final filtered = await applySearchFilters(
       galleries,
@@ -589,12 +591,19 @@ class DailyAutoDownloadService with JHLifeCircleBeanErrorCatch implements JHLife
       disableFilterForUploader: filters.disableFilterForUploader,
       disableFilterForTags: filters.disableFilterForTags,
     );
-    final blockedHere = galleries.length - filtered.length;
+    final byRules = galleries.length - filtered.length;
+
+    /// 等效作者标签（关键词 `[名字]`）按标题「框」本地过滤：站点把方括号当分隔符，
+    /// 不滤掉标题不带框的命中（只靠标签/普通文字命中的画廊）。
+    final bracketMatched = filterGalleriesByEquivalentArtistBracket(filtered, keyword, (Gallery gallery) => gallery.title);
+    final byBracket = filtered.length - bracketMatched.length;
+
+    final blockedHere = byRules + byBracket;
     _blockedByRulesDuringSearch += blockedHere;
     if (blockedHere > 0) {
-      log.info('Daily auto download blocked $blockedHere/${galleries.length} galleries on this page by local block rules');
+      log.info('Daily auto download filtered $blockedHere/${galleries.length} galleries on this page (rules=$byRules bracket=$byBracket)');
     }
-    return filtered;
+    return bracketMatched;
   }
 
   Future<bool> _queueNewDownload(Gallery gallery) async {

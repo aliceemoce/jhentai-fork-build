@@ -226,6 +226,89 @@ bool applyEquivalentArtistTag(Map<String, List<GalleryTag>> tags, String title) 
   return true;
 }
 
+/// 虚拟作者标签点击搜索 / 每日自动下载 / 下载该作者全部时使用的关键词：
+/// 标题里作者名两侧的「框」（方括号）写法，例如 `[Mitora]`。
+///
+/// 用户口径（2026-12-22 对话「作家逻辑普适性与等效作者判定」）：「框为真实标题」，
+/// 名字带边上的框才是站内真实标题写法；不在框里的（只出现在普通标题文字或标签里）
+/// 不算该作者，由本地 [filterGalleriesByEquivalentArtistBracket] 按标题过滤掉。
+String equivalentArtistBracketKeyword(String artistName) => '[${artistName.trim()}]';
+
+final RegExp _bracketKeywordTokenRegExp = RegExp(r'^\[([^\[\]]{1,100})\]');
+
+/// 把搜索关键词解析成「纯方括号词」列表（如 `[Mitora]`、`[A] [B]`）。
+///
+/// 关键词含任何非方括号内容（`artist:"x$"`、`title:"x"`、普通关键词、混合关键词）时
+/// 返回 null，避免把普通搜索误当等效作者框过滤。
+List<String>? parseEquivalentArtistBracketKeywords(String? keyword) {
+  if (keyword == null) {
+    return null;
+  }
+  String rest = keyword.trim();
+  if (rest.isEmpty) {
+    return null;
+  }
+  final List<String> names = <String>[];
+  while (rest.isNotEmpty) {
+    final RegExpMatch? match = _bracketKeywordTokenRegExp.firstMatch(rest);
+    if (match == null) {
+      return null;
+    }
+    final String name = match.group(1)!.trim();
+    if (name.isEmpty) {
+      return null;
+    }
+    names.add(name);
+    rest = rest.substring(match.end).trimLeft();
+  }
+  return names.isEmpty ? null : names;
+}
+
+final RegExp _bracketGroupInTitleRegExp = RegExp(r'[\[\(【（]([^\[\]\(\)【】（）]{1,100})[\]\)】）]');
+
+/// 标题里是否真的带有该名字的「框」。
+///
+/// 归一化后（全角转半角、折叠空白、小写）任意一个方括号 / 圆括号 / 全角括号组的内容
+/// 整组等于 [artistName] 才算命中；`[Circle (Artist)]` 由内层 `(Artist)` 命中，
+/// 与 F93 从标题首括号推导作者的口径一致。
+bool titleHasBracketedArtistName(String title, String artistName) {
+  final String target = normalizeEquivalentName(artistName);
+  if (target.isEmpty) {
+    return false;
+  }
+  final String compactTarget = target.replaceAll(' ', '');
+  final String halfWidthTitle = _toHalfWidth(title);
+  for (final RegExpMatch match in _bracketGroupInTitleRegExp.allMatches(halfWidthTitle)) {
+    final String content = normalizeEquivalentName(match.group(1)!);
+    if (content.isEmpty) {
+      continue;
+    }
+    if (content == target || content.replaceAll(' ', '') == compactTarget) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// 搜索/每日下载/全量下载结果的本地过滤：关键词是纯方括号词（`[名字]`）时，
+/// 只保留标题里真的带该名字「框」的条目；其它关键词原样放行。
+///
+/// 用 [titleOf] 取标题（Generic，不依赖 Gallery 模型，避免引入模型→服务层循环依赖）。
+List<T> filterGalleriesByEquivalentArtistBracket<T>(
+  List<T> galleries,
+  String? keyword,
+  String Function(T gallery) titleOf,
+) {
+  final List<String>? names = parseEquivalentArtistBracketKeywords(keyword);
+  if (names == null || galleries.isEmpty) {
+    return galleries;
+  }
+  return galleries.where((T gallery) {
+    final String title = titleOf(gallery);
+    return names.every((String name) => titleHasBracketedArtistName(title, name));
+  }).toList();
+}
+
 bool _isNonAuthorWord(String content) {
   final String norm = normalizeEquivalentName(content);
   if (norm.isEmpty || _nonAuthorLeadWords.contains(norm)) {

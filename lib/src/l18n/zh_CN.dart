@@ -917,6 +917,7 @@ favnote：匹配收藏备注
       'dailyAutoDownloadKeywordRequired': '请输入搜索关键词',
       'dailyAutoDownloadProfileNameRequired': '请输入名称',
       'addToDailyAutoDownload': '加入每日下载',
+      'equivalentArtistTagHint': '由标题首括号推导的等效作者标签（非站点真实标签），不提供站点投票 / 收藏 / 隐藏；下方「加入每日下载」「下载该标签全部」按标题里的方括号 [名字] 过滤。',
       'addedToDailyAutoDownload': '已加入每日下载',
       'removeFromDailyAutoDownload': '从每日下载移除',
       'removedFromDailyAutoDownload': '已从每日下载移除',
