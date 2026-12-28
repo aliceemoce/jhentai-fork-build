@@ -332,6 +332,12 @@ Future<bool> _anotherGuiJhentaiProcessExists() async {
   if (!Platform.isWindows) {
     return false;
   }
+  // Same diagnostic switch as windows_single_instance.dart: lets an isolated
+  // verification build (@JHENTAI_DATA_DIR) run its UI tests while the user's
+  // normal instance keeps running.
+  if (Platform.environment['JHENTAI_ALLOW_MULTI_INSTANCE'] == '1') {
+    return false;
+  }
   try {
     final result = await Process.run(
       'powershell',
