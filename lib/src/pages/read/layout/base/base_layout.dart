@@ -67,6 +67,28 @@ abstract class BaseLayout extends StatelessWidget {
 
   Widget buildBody(BuildContext context);
 
+  /// Width in physical pixels that a single reading page occupies. Decoding
+  /// larger scans at their full resolution wastes IO/CPU during continuous
+  /// scrolling; NeeView's `IsLimitSourceSize` behaves the same way.
+  int? _readImageDecodeWidth() {
+    final double logicalWidth = readPageState.displayRegionSize.width * logic.readPageLogic.effectiveImageRegionWidthRatio / 100;
+    if (logicalWidth <= 0) {
+      return null;
+    }
+    final double dpr = Get.mediaQuery.devicePixelRatio;
+    if (dpr <= 0) {
+      return null;
+    }
+    final int physicalWidth = (logicalWidth * dpr).ceil();
+    if (physicalWidth < 320) {
+      return 320;
+    }
+    if (physicalWidth > 4096) {
+      return 4096;
+    }
+    return physicalWidth;
+  }
+
   /// online mode: parsing and loading automatically while scrolling
   Widget buildItemInOnlineMode(BuildContext context, int index) {
     return GetBuilder<ReadPageLogic>(
@@ -168,6 +190,8 @@ abstract class BaseLayout extends StatelessWidget {
         completedWidgetBuilder: (state) => completedWidgetBuilderCallBack(index, state),
         animateOnlyWhenVisible: true,
         maxBytes: readSetting.enableMaxImageKilobyte.isTrue ? readSetting.maxImageKilobyte.toInt() * 1024 : null,
+        cacheWidth: _readImageDecodeWidth(),
+        disableFadeIn: true,
       ),
     );
   }
@@ -273,6 +297,8 @@ abstract class BaseLayout extends StatelessWidget {
             completedWidgetBuilder: (state) => completedWidgetBuilderForLocalModeCallBack(index, state),
             animateOnlyWhenVisible: true,
             maxBytes: readSetting.enableMaxImageKilobyte.isTrue ? readSetting.maxImageKilobyte.toInt() * 1024 : null,
+            cacheWidth: _readImageDecodeWidth(),
+            disableFadeIn: true,
           ),
         );
       },
@@ -334,6 +360,8 @@ abstract class BaseLayout extends StatelessWidget {
         completedWidgetBuilder: (state) => completedWidgetBuilderForLocalModeCallBack(index, state),
         animateOnlyWhenVisible: true,
         maxBytes: readSetting.enableMaxImageKilobyte.isTrue ? readSetting.maxImageKilobyte.toInt() * 1024 : null,
+        cacheWidth: _readImageDecodeWidth(),
+        disableFadeIn: true,
       ),
     );
   }

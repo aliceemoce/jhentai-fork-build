@@ -50,6 +50,17 @@ class EHImage extends StatefulWidget {
   final bool forceFadeIn;
   final int? maxBytes;
 
+  /// Decode target size passed to the image provider. The reading page sets
+  /// [cacheWidth] to the display width in physical pixels (NeeView's
+  /// "limit source size" behaviour) so huge scans are not decoded at full
+  /// resolution while scrolling.
+  final int? cacheWidth;
+  final int? cacheHeight;
+
+  /// Skip the per-image fade-in animation so a page shows as soon as it is
+  /// decoded (continuous reading should not wait for a fade).
+  final bool disableFadeIn;
+
   final LoadingProgressWidgetBuilder? loadingProgressWidgetBuilder;
   final FailedWidgetBuilder? failedWidgetBuilder;
   final DownloadingWidgetBuilder? downloadingWidgetBuilder;
@@ -85,6 +96,9 @@ class EHImage extends StatefulWidget {
     this.shadows,
     this.forceFadeIn = false,
     this.maxBytes,
+    this.cacheWidth,
+    this.cacheHeight,
+    this.disableFadeIn = false,
     this.disableAnimation = false,
     this.animateOnlyWhenVisible = false,
     this.galleryGid,
@@ -111,6 +125,9 @@ class EHImage extends StatefulWidget {
     this.shadows,
     this.forceFadeIn = false,
     this.maxBytes,
+    this.cacheWidth,
+    this.cacheHeight,
+    this.disableFadeIn = false,
     this.disableAnimation = false,
     this.animateOnlyWhenVisible = false,
     this.galleryGid,
@@ -244,6 +261,8 @@ class _EHImageState extends State<EHImage> {
             : ExtendedNetworkImageProvider(url,
                 cache: true, printError: kDebugMode, headers: headers),
         maxBytes: widget.maxBytes,
+        cacheWidth: widget.cacheWidth,
+        cacheHeight: widget.cacheHeight,
       ),
       fit: widget.fit,
       height: widget.containerHeight,
@@ -290,6 +309,9 @@ class _EHImageState extends State<EHImage> {
               ),
             );
 
+            if (widget.disableFadeIn) {
+              return child;
+            }
             return widget.forceFadeIn || !state.wasSynchronouslyLoaded ? child.fadeIn() : child;
         }
       },
@@ -340,7 +362,12 @@ class _EHImageState extends State<EHImage> {
     }
 
     return ExtendedImage(
-      image: ExtendedResizeImage.resizeIfNeeded(provider: provider, maxBytes: widget.maxBytes),
+      image: ExtendedResizeImage.resizeIfNeeded(
+        provider: provider,
+        maxBytes: widget.maxBytes,
+        cacheWidth: widget.cacheWidth,
+        cacheHeight: widget.cacheHeight,
+      ),
       fit: widget.fit,
       height: widget.containerHeight,
       width: widget.containerWidth,
@@ -367,6 +394,15 @@ class _EHImageState extends State<EHImage> {
 
             if (state.slidePageState != null) {
               child = ExtendedImageSlidePageHandler(child: child, extendedImageSlidePageState: state.slidePageState);
+            }
+
+            if (widget.disableFadeIn) {
+              return Center(
+                child: Container(
+                  decoration: BoxDecoration(boxShadow: widget.shadows, borderRadius: widget.borderRadius),
+                  child: child,
+                ),
+              );
             }
 
             return FadeIn(

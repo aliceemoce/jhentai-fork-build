@@ -5,11 +5,14 @@ import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
 import 'package:jhentai/src/extension/get_logic_extension.dart';
+import 'package:jhentai/src/model/gallery_image.dart';
 import 'package:jhentai/src/pages/read/layout/vertical_list/vertical_list_layout_state.dart';
+import 'package:jhentai/src/utils/gallery_cover_attach_util.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../../../setting/read_setting.dart';
 import '../../../../utils/neeview_reading_util.dart';
+import '../../../../utils/read_image_probe.dart';
 import '../../../../utils/screen_size_util.dart';
 import '../base/base_layout_logic.dart';
 import '../base/list_layout_logic_mixin.dart';
@@ -26,6 +29,11 @@ class VerticalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixin 
   late Worker portraitImageRegionWidthRatioListener;
   late Worker landscapeImageRegionWidthRatioListener;
 
+  /// Generation counter for the background page-size probe; bumped on close
+  /// and on width-ratio changes so stale probe loops stop touching state.
+  int _pageSizeProbeGeneration = 0;
+  bool _pageSizeProbeRebuildScheduled = false;
+
   @override
   void onInit() {
     super.onInit();
@@ -37,6 +45,7 @@ class VerticalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixin 
   void _onImageRegionWidthRatioChanged(int value) {
     readPageLogic.clearImageContainerSized();
     updateSafely([verticalLayoutId]);
+    _startPageSizeProbe();
   }
 
   @override
@@ -46,15 +55,123 @@ class VerticalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixin 
     imageRegionWidthRatioListener = ever(readSetting.imageRegionWidthRatio, _onImageRegionWidthRatioChanged);
     portraitImageRegionWidthRatioListener = ever(readSetting.portraitImageRegionWidthRatio, _onImageRegionWidthRatioChanged);
     landscapeImageRegionWidthRatioListener = ever(readSetting.landscapeImageRegionWidthRatio, _onImageRegionWidthRatioChanged);
+
+    _startPageSizeProbe();
   }
 
   @override
   void onClose() {
     super.onClose();
 
+    _pageSizeProbeGeneration++;
     imageRegionWidthRatioListener.dispose();
     portraitImageRegionWidthRatioListener.dispose();
     landscapeImageRegionWidthRatioListener.dispose();
+  }
+
+  /// Pre-reads page dimensions from image headers so every list item has its
+  /// final height before it scrolls into view. Without this the placeholder
+  /// (half a screen) is replaced by the real height as each image decodes and
+  /// the continuous scroll strip jumps while reading.
+  void _startPageSizeProbe() {
+    final int generation = ++_pageSizeProbeGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (isClosed || generation != _pageSizeProbeGeneration) {
+        return;
+      }
+      _runPageSizeProbe(generation);
+    });
+  }
+
+  Future<void> _runPageSizeProbe(int generation) async {
+    // The display region is assigned during the first layout pass.
+    for (int attempt = 0; attempt < 20; attempt++) {
+      if (isClosed || generation != _pageSizeProbeGeneration) {
+        return;
+      }
+      if (!readPageState.displayRegionSize.isEmpty) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    if (isClosed || generation != _pageSizeProbeGeneration) {
+      return;
+    }
+
+    final int count = readPageState.readPageInfo.pageCount;
+    if (count <= 0) {
+      return;
+    }
+    final int anchor = readPageState.readPageInfo.currentImageIndex.clamp(0, count - 1);
+    final List<int> order = computePageProbeOrder(count, anchor);
+
+    int next = 0;
+    Future<void> lane() async {
+      while (next < order.length) {
+        if (isClosed || generation != _pageSizeProbeGeneration) {
+          return;
+        }
+        final int index = order[next++];
+        try {
+          await _probePageContainerSize(index, generation);
+        } catch (_) {
+          // A broken/unreadable page simply keeps the placeholder size.
+        }
+        if (isClosed || generation != _pageSizeProbeGeneration) {
+          return;
+        }
+      }
+    }
+
+    await Future.wait<void>(<Future<void>>[lane(), lane()]);
+  }
+
+  Future<void> _probePageContainerSize(int index, int generation) async {
+    if (readPageState.imageContainerSizes[index] != null) {
+      return;
+    }
+    final List<GalleryImage?> images = readPageState.images;
+    if (index >= images.length) {
+      return;
+    }
+    final GalleryImage? image = images[index];
+    if (image == null) {
+      return;
+    }
+
+    Size? intrinsicSize;
+    if ((image.width ?? 0) > 0 && (image.height ?? 0) > 0) {
+      intrinsicSize = Size(image.width!, image.height!);
+    } else if (image.path != null && image.path!.isNotEmpty) {
+      final String resolvedPath = resolveGalleryImageAbsolutePath(image.path!);
+      intrinsicSize = await ReadImageProbe.sizeOfFile(resolvedPath);
+    }
+    if (intrinsicSize == null || isClosed || generation != _pageSizeProbeGeneration) {
+      return;
+    }
+    if (readPageState.imageContainerSizes[index] != null) {
+      return;
+    }
+    final FittedSizes fittedSizes = getImageFittedSize(intrinsicSize);
+    if (fittedSizes.destination.width <= 0 || fittedSizes.destination.height <= 0) {
+      return;
+    }
+    readPageState.imageContainerSizes[index] = fittedSizes.destination;
+    _schedulePageSizeProbeRebuild();
+  }
+
+  void _schedulePageSizeProbeRebuild() {
+    if (_pageSizeProbeRebuildScheduled) {
+      return;
+    }
+    _pageSizeProbeRebuildScheduled = true;
+    Future<void>.delayed(const Duration(milliseconds: 34), () {
+      _pageSizeProbeRebuildScheduled = false;
+      if (isClosed) {
+        return;
+      }
+      updateSafely([verticalLayoutId]);
+    });
   }
 
   @override
