@@ -52,6 +52,10 @@ mixin SearchPageLogicMixin on BasePageLogic {
   final String galleryBodyId = 'galleryBodyId';
   final String searchFieldId = 'searchFieldId';
 
+  /// 手机搜索页画廊列表按 [galleryBodyId] 订阅，后台移除多原作后刷新这里。
+  @override
+  List<Object> get backgroundFilterUpdateIds => <Object>[bodyId, galleryBodyId];
+
   final Debouncing suggestDebouncing = Debouncing(duration: const Duration(milliseconds: 300));
   final Debouncing recordDebouncing = Debouncing(duration: const Duration(milliseconds: 1000));
 
