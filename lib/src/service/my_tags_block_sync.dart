@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:get/get.dart';
 import 'package:jhentai/src/model/tag_set.dart';
 import 'package:jhentai/src/network/eh_request.dart';
 import 'package:jhentai/src/service/local_block_rule_service.dart';
