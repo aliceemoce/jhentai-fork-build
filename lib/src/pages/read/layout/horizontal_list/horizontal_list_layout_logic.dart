@@ -7,6 +7,7 @@ import 'package:get/get.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../../../setting/read_setting.dart';
+import '../../../../utils/read_image_probe.dart';
 import '../../../../utils/screen_size_util.dart';
 import '../base/base_layout_logic.dart';
 import '../base/list_layout_logic_mixin.dart';
@@ -17,6 +18,13 @@ class HorizontalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixi
 
   @override
   ScrollOffsetController get scrollOffsetController => state.scrollOffsetController;
+
+  /// 同竖向列表：连续翻页/长按重复按键在未完成的动画目标上累加，避免每次从
+  /// 当前（动画中）位置重新起 200ms 动画导致丢位移、手感发涩。
+  double? _pendingScrollTarget;
+  bool _scrollAnimationActive = false;
+  int _scrollAnimationToken = 0;
+  DateTime? _lastScrollKeyAt;
 
   @override
   void onInit() {
@@ -126,30 +134,58 @@ class HorizontalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixi
     toImageIndex(min(firstPosition.index + 1, readPageState.readPageInfo.pageCount - 1));
   }
 
-  void _toPrevScreen() {
-    if (readSetting.enablePageTurnAnime.isFalse) {
-      state.scrollOffsetController.animateScroll(
-        offset: -fullScreenWidth,
-        duration: const Duration(milliseconds: 1),
-      );
-    } else {
-      state.scrollOffsetController.animateScroll(
-        offset: -fullScreenWidth,
-        duration: const Duration(milliseconds: 200),
-      );
+  void _toPrevScreen() => _scrollScreenByStep(-fullScreenWidth);
+
+  void _toNextScreen() => _scrollScreenByStep(fullScreenWidth);
+
+  double? _resolvePendingScrollBase(ScrollPosition position) {
+    final bool activeRecently = _scrollAnimationActive &&
+        _lastScrollKeyAt != null &&
+        DateTime.now().difference(_lastScrollKeyAt!) < const Duration(milliseconds: 230);
+    if (!activeRecently || _pendingScrollTarget == null) {
+      return null;
     }
+    final double minValue = position.minScrollExtent.isFinite ? position.minScrollExtent : double.negativeInfinity;
+    final double maxValue = position.maxScrollExtent.isFinite ? position.maxScrollExtent : double.infinity;
+    return _pendingScrollTarget!.clamp(minValue, maxValue).toDouble();
   }
 
-  void _toNextScreen() {
-    if (readSetting.enablePageTurnAnime.isFalse) {
-      state.scrollOffsetController.animateScroll(
-        offset: fullScreenWidth,
-        duration: const Duration(milliseconds: 1),
+  void _scrollScreenByStep(double delta) {
+    const Duration duration = Duration(milliseconds: 200);
+    try {
+      final ScrollPosition position = state.scrollOffsetController.position;
+      final double current = position.pixels;
+      final double base = _resolvePendingScrollBase(position) ?? current;
+      final double target = computeAccumulatedWheelTarget(
+        base: base,
+        delta: delta,
+        minExtent: position.minScrollExtent,
+        maxExtent: position.maxScrollExtent,
       );
-    } else {
+      _pendingScrollTarget = target;
+      _lastScrollKeyAt = DateTime.now();
+      final double relative = target - current;
+      final int token = ++_scrollAnimationToken;
+      if (relative.abs() < 0.01) {
+        _scrollAnimationActive = false;
+        return;
+      }
+      _scrollAnimationActive = true;
+      state.scrollOffsetController
+          .animateScroll(
+            offset: relative,
+            duration: readSetting.enablePageTurnAnime.isFalse ? const Duration(milliseconds: 1) : duration,
+          )
+          .whenComplete(() {
+        if (token == _scrollAnimationToken) {
+          _scrollAnimationActive = false;
+          _pendingScrollTarget = null;
+        }
+      });
+    } catch (_) {
       state.scrollOffsetController.animateScroll(
-        offset: fullScreenWidth,
-        duration: const Duration(milliseconds: 200),
+        offset: delta,
+        duration: readSetting.enablePageTurnAnime.isFalse ? const Duration(milliseconds: 1) : duration,
       );
     }
   }

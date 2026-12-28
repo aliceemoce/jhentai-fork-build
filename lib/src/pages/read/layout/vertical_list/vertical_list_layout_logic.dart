@@ -34,6 +34,15 @@ class VerticalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixin 
   int _pageSizeProbeGeneration = 0;
   bool _pageSizeProbeRebuildScheduled = false;
 
+  /// Keyboard scroll accumulator: same semantics as the wheel controller, so
+  /// holding a turn/scroll key (auto-repeat) keeps adding steps on top of the
+  /// still-pending target instead of restarting each 200ms animation from the
+  /// mid-animation pixel (which dropped the tail of every press).
+  double? _pendingScrollTarget;
+  bool _scrollAnimationActive = false;
+  int _scrollAnimationToken = 0;
+  DateTime? _lastScrollKeyAt;
+
   @override
   void onInit() {
     super.onInit();
@@ -240,10 +249,12 @@ class VerticalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixin 
   void scrollUp() => _scrollScreenByNeeView(false);
 
   void _scrollScreenByNeeView(bool next) {
-    final double step;
     try {
       ScrollPosition position = state.scrollOffsetController.position;
-      final double remaining = next ? position.extentAfter : position.extentBefore;
+      final double base = _resolvePendingScrollBase(position) ?? position.pixels;
+      final double remaining = next
+          ? max(0.0, position.maxScrollExtent - base)
+          : max(0.0, base - position.minScrollExtent);
       final double viewport = position.viewportDimension;
       final double? computed = computeNeeViewScrollStep(
         remaining: remaining,
@@ -251,20 +262,81 @@ class VerticalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixin 
       );
       if (computed == null) {
         /// NeeView EndMargin: remaining distance below 10px counts as the end.
+        _resetAccumulatedScroll();
         next ? toNext() : toPrev();
         return;
       }
-      step = computed;
+      _animateAccumulatedScroll(position, next ? computed : -computed);
     } catch (_) {
       /// list is not attached
+      _resetAccumulatedScroll();
       next ? toNext() : toPrev();
+    }
+  }
+
+  double? _resolvePendingScrollBase(ScrollPosition position) {
+    final bool activeRecently = _scrollAnimationActive &&
+        _lastScrollKeyAt != null &&
+        DateTime.now().difference(_lastScrollKeyAt!) < const Duration(milliseconds: 230);
+    if (!activeRecently || _pendingScrollTarget == null) {
+      return null;
+    }
+    final double minValue = position.minScrollExtent.isFinite ? position.minScrollExtent : double.negativeInfinity;
+    final double maxValue = position.maxScrollExtent.isFinite ? position.maxScrollExtent : double.infinity;
+    return _pendingScrollTarget!.clamp(minValue, maxValue).toDouble();
+  }
+
+  /// Scroll by [delta] on top of the still-pending target (NeeView
+  /// `SetPoint(point + delta, 0.2s)`), so rapid presses / key auto-repeat
+  /// accumulate instead of dropping the unfinished part of the last animation.
+  void _animateAccumulatedScroll(ScrollPosition position, double delta) {
+    final double current = position.pixels;
+    final double base = _resolvePendingScrollBase(position) ?? current;
+    final double target = computeAccumulatedWheelTarget(
+      base: base,
+      delta: delta,
+      minExtent: position.minScrollExtent,
+      maxExtent: position.maxScrollExtent,
+    );
+    _pendingScrollTarget = target;
+    _lastScrollKeyAt = DateTime.now();
+    final double relative = target - current;
+    final int token = ++_scrollAnimationToken;
+    if (relative.abs() < 0.01) {
+      _scrollAnimationActive = false;
       return;
     }
+    _scrollAnimationActive = true;
+    state.scrollOffsetController
+        .animateScroll(
+          offset: relative,
+          duration: readSetting.enablePageTurnAnime.isFalse ? const Duration(milliseconds: 1) : const Duration(milliseconds: 200),
+        )
+        .whenComplete(() {
+      if (token == _scrollAnimationToken) {
+        _scrollAnimationActive = false;
+        _pendingScrollTarget = null;
+      }
+    });
+  }
 
-    state.scrollOffsetController.animateScroll(
-      offset: next ? step : -step,
-      duration: readSetting.enablePageTurnAnime.isFalse ? const Duration(milliseconds: 1) : const Duration(milliseconds: 200),
-    );
+  void _resetAccumulatedScroll() {
+    _scrollAnimationToken++;
+    _scrollAnimationActive = false;
+    _pendingScrollTarget = null;
+    _lastScrollKeyAt = null;
+  }
+
+  void _scrollScreenByStep(double delta) {
+    try {
+      _animateAccumulatedScroll(state.scrollOffsetController.position, delta);
+    } catch (_) {
+      /// list is not attached yet: keep the old direct animation behaviour
+      state.scrollOffsetController.animateScroll(
+        offset: delta,
+        duration: readSetting.enablePageTurnAnime.isFalse ? const Duration(milliseconds: 1) : const Duration(milliseconds: 200),
+      );
+    }
   }
 
   /// jump to a certain image
@@ -308,31 +380,11 @@ class VerticalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixin 
   }
 
   void _toPrevScreen() {
-    if (readSetting.enablePageTurnAnime.isFalse) {
-      state.scrollOffsetController.animateScroll(
-        offset: -_getVisibleHeight(),
-        duration: const Duration(milliseconds: 1),
-      );
-    } else {
-      state.scrollOffsetController.animateScroll(
-        offset: -_getVisibleHeight(),
-        duration: const Duration(milliseconds: 200),
-      );
-    }
+    _scrollScreenByStep(-_getVisibleHeight());
   }
 
   void _toNextScreen() {
-    if (readSetting.enablePageTurnAnime.isFalse) {
-      state.scrollOffsetController.animateScroll(
-        offset: _getVisibleHeight(),
-        duration: const Duration(milliseconds: 1),
-      );
-    } else {
-      state.scrollOffsetController.animateScroll(
-        offset: _getVisibleHeight(),
-        duration: const Duration(milliseconds: 200),
-      );
-    }
+    _scrollScreenByStep(_getVisibleHeight());
   }
 
   @override

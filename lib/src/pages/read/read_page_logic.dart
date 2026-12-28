@@ -151,13 +151,19 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
   /// Focus listener alone is not reliable. Escape stays on the Focus listener
   /// so dialogs/drawers get it first.
   bool _onHardwareKey(KeyEvent event) {
-    if (event is! KeyDownEvent) {
+    /// KeyRepeatEvent：按住翻页/滚动键时系统的重复按键（NeeView 同样响应长按）。
+    /// 仅翻页与滚动类动作允许重复，G、切换菜单等一次性动作仍只认 KeyDownEvent。
+    final bool isRepeat = event is KeyRepeatEvent;
+    if (event is! KeyDownEvent && !isRepeat) {
       return false;
     }
     final int modifiers = KeyCombo.currentModifiers();
 
     /// G / Ctrl+G: open in-app gallery details of the book being read.
     if (event.logicalKey == LogicalKeyboardKey.keyG && (modifiers == 0 || modifiers == KeyCombo.ctrlMask)) {
+      if (isRepeat) {
+        return true;
+      }
       log.info(modifiers == KeyCombo.ctrlMask ? 'read hotkey Ctrl+G (HardwareKeyboard)' : 'read hotkey G (HardwareKeyboard)');
       handleG();
       return true;
@@ -167,22 +173,38 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
       return false;
     }
 
-    return _dispatchReadCombo(event.logicalKey, modifiers, 'HardwareKeyboard');
+    return _dispatchReadCombo(event.logicalKey, modifiers, 'HardwareKeyboard', isRepeat: isRepeat);
   }
 
-  bool _dispatchReadCombo(LogicalKeyboardKey logicalKey, int modifiers, String source) {
+  /// 按住可连续执行的动作：翻页/滚动。其余动作（返回、菜单、整页跳转、切书、全屏）
+  /// 长按不重复，避免按住时连续触发出问题。
+  static bool _isRepeatableReadAction(ReadAction action) {
+    return action == ReadAction.toNext ||
+        action == ReadAction.toPrev ||
+        action == ReadAction.toLeft ||
+        action == ReadAction.toRight ||
+        action == ReadAction.scrollDown ||
+        action == ReadAction.scrollUp;
+  }
+
+  bool _dispatchReadCombo(LogicalKeyboardKey logicalKey, int modifiers, String source, {bool isRepeat = false}) {
     final KeyCombo combo = KeyCombo(logicalKey, modifiers);
     final ReadAction? action = keyboardShortcutSetting.resolveActionForKeyCombo(combo);
     final bool allowed = _isReaderShortcutContextAllowed();
     if (action == null || !allowed) {
       return false;
     }
+    if (isRepeat && !_isRepeatableReadAction(action)) {
+      return true;
+    }
     final VoidCallback? callback = buildReadActionCallbacks()[action];
     if (callback == null) {
       return false;
     }
 
-    log.info('read shortcut $combo -> ${action.name} ($source)');
+    if (!isRepeat) {
+      log.info('read shortcut $combo -> ${action.name} ($source)');
+    }
 
     /// Pull focus back from menu buttons so their own Space/Enter activation
     /// does not fire on the same key event.

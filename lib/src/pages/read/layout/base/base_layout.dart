@@ -71,6 +71,11 @@ abstract class BaseLayout extends StatelessWidget {
   /// larger scans at their full resolution wastes IO/CPU during continuous
   /// scrolling; NeeView's `IsLimitSourceSize` behaves the same way.
   int? _readImageDecodeWidth() {
+    /// 只在连续列表（竖/横列表）里按显示宽度降采样；左右翻页是可缩放的
+    /// PhotoView，降采样会让放大后发糊，保持原解码分辨率。
+    if (!logic.readPageLogic.isInListReadDirection) {
+      return null;
+    }
     final double logicalWidth = readPageState.displayRegionSize.width * logic.readPageLogic.effectiveImageRegionWidthRatio / 100;
     if (logicalWidth <= 0) {
       return null;
