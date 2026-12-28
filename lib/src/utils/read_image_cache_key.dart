@@ -43,7 +43,7 @@ String computeReadImageCacheKey({
       final String parsedGid = galleryPageMatch.group(1)!;
       final String page = galleryPageMatch.group(2)!;
       final String ext = galleryPageMatch.group(3)!.toLowerCase();
-      return '${_readImageKeyPrefix}$parsedGid:$page:$ext';
+      return '$_readImageKeyPrefix$parsedGid:$page:$ext';
     }
 
     final RegExpMatch? pageMatch = _pageFileName.firstMatch(fileName);
@@ -52,7 +52,7 @@ String computeReadImageCacheKey({
       if (effectiveGid != null) {
         final String page = pageMatch.group(1)!;
         final String ext = pageMatch.group(2)!.toLowerCase();
-        return '${_readImageKeyPrefix}$effectiveGid:$page:$ext';
+        return '$_readImageKeyPrefix$effectiveGid:$page:$ext';
       }
     }
   }

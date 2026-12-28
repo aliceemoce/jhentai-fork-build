@@ -317,7 +317,6 @@ class _EHImageState extends State<EHImage> {
       provider = _ReadCacheImageProvider(
         debugUrl: url,
         cacheKey: cacheKey,
-        headers: headers,
         gate: useGate ? _gate : null,
         printError: kDebugMode,
         loader: (StreamController<ImageChunkEvent>? chunkEvents) => _loadReadCacheBytes(
