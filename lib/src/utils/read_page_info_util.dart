@@ -218,8 +218,8 @@ AdjacentGallery? _findOnlineCandidateFromIndex(
             onlineGalleryListProvider: onlineGalleryListProvider,
             initialIndex: 0,
           );
-        } catch (e, s) {
-          log.info('Load online adjacent gallery failed: gid=${candidate.gid} title=${candidate.title}', e, s);
+        } catch (e) {
+          log.info('Load online adjacent gallery failed: gid=${candidate.gid} title=${candidate.title} error=$e');
         }
         if (readPageInfo != null && readPageInfo.pageCount > 0) {
           return readPageInfo;
