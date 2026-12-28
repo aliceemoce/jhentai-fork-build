@@ -369,7 +369,7 @@ class EHSpiderParser {
     return detailPage2TagsFromDocument(parse(data as String));
   }
 
-  /// 镜像列表页没有标签和上传者（缩略图排版），后台补标签时从详情页一次取齐：
+  /// 列表响应缺标签和上传者（缩略图排版）时，后台兜底从详情页一次取齐：
   /// 标签在 `#taglist`，上传者在 `#gdn > a`。
   static ({LinkedHashMap<String, List<GalleryTag>> tags, String? uploader}) detailPage2TagsAndUploader(
     Headers headers,
@@ -1129,12 +1129,19 @@ return list.map(_parseGalleryMetadata).whereType<GalleryMetadata>().toList();
       favoriteTagIndex: _parseMinimalGalleryFavoriteTagIndex(tr),
       favoriteTagName: tr.querySelector('.gl2m > div:nth-child(2) > [id][style]')?.attributes['title'],
       tags: LinkedHashMap<String, List<GalleryTag>>(),
-      uploader: tr.querySelector('.gl5m.glhide > div > a')?.text,
+      uploader: _parseGalleryUploader(tr, '.gl5m.glhide > div > a'),
       publishTime: tr.querySelector('.gl2m > div:nth-child(2)')?.text ?? '',
       isExpunged: tr.querySelector('.gl2m > div:nth-child(2) > s') != null,
     );
 
     return gallery;
+  }
+
+  static String? _parseGalleryUploader(Element tr, String primarySelector) {
+    final Element? anchor =
+        tr.querySelector(primarySelector) ?? tr.querySelector('a[href*="/uploader/"]');
+    final String uploader = anchor?.text.trim() ?? '';
+    return uploader.isEmpty ? null : uploader;
   }
 
   static Gallery _parseCompactGallery(Element tr) {
@@ -1153,7 +1160,7 @@ return list.map(_parseGalleryMetadata).whereType<GalleryMetadata>().toList();
       favoriteTagName: tr.querySelector('.gl2c > div:nth-child(2) > [id][style]')?.attributes['title'],
       tags: tags,
       language: tags['language']?[0].tagData.key,
-      uploader: tr.querySelector('.gl4c.glhide > div > a')?.text,
+      uploader: _parseGalleryUploader(tr, '.gl4c.glhide > div > a'),
       publishTime: tr.querySelector('.gl2c > div:nth-child(2) > [id]')?.text ?? '',
       isExpunged: tr.querySelector('.gl2c > div:nth-child(2) > [id] > s') != null,
     );
@@ -1178,7 +1185,7 @@ return list.map(_parseGalleryMetadata).whereType<GalleryMetadata>().toList();
       favoriteTagName: tr.querySelector('.gl3e > [id][style]')?.attributes['title'],
       tags: tags,
       language: tags['language']?[0].tagData.key,
-      uploader: tr.querySelector('.gl3e > div > a')?.text,
+      uploader: _parseGalleryUploader(tr, '.gl3e > div > a'),
       publishTime: tr.querySelector('.gl3e > div[id]')?.text ?? '',
       isExpunged: tr.querySelector('.gl3e > div[id] > s') != null,
     );
@@ -1209,58 +1216,64 @@ return list.map(_parseGalleryMetadata).whereType<GalleryMetadata>().toList();
   }
 
   static LinkedHashMap<String, List<GalleryTag>> _parseExtendedGalleryTags(Element tr) {
-    LinkedHashMap<String, List<GalleryTag>> tags = LinkedHashMap();
-    List<Element> tagDivs = tr.querySelectorAll('.gl2e > div > a > div > div:nth-child(1) > table > tbody > tr > td > div').toList();
-    for (Element tagDiv in tagDivs) {
-      /// eg: language:english
-      String pair = tagDiv.attributes['title'] ?? '';
-      if (pair.isEmpty) {
-        continue;
-      }
-
-      /// some tag doesn't has a namespace
-      List<String> list = pair.split(':').toList();
-      String namespace = list[0].isNotEmpty ? list[0] : 'temp';
-      String key = list[1];
-      TagData tagData = TagData(namespace: namespace, key: key);
-
-      String style = tagDiv.attributes['style'] ?? '';
-      String? color = RegExp(r'color:#(.*?);').firstMatch(style)?.group(1);
-      String? backgroundColor = RegExp(r'background:radial-gradient\(#.*,#(.*)\)').firstMatch(style)?.group(1);
-
-      tags.putIfAbsent(namespace, () => []).add(GalleryTag(
-            tagData: tagData,
-            color: color == null ? null : Color(int.parse('FF$color', radix: 16)),
-            backgroundColor: backgroundColor == null ? null : Color(int.parse('FF$backgroundColor', radix: 16)),
-          ));
-    }
-    return tags;
+    /// Modern `.glte` layout puts the tag table under `.gl4e`, and tag nodes use
+    /// `div.gt` / `div.gtl` / `div.gtw` (old `.gl2e > ...:nth-child(1)` path no
+    /// longer matches). Match tag nodes directly inside the gallery row so both
+    /// legacy and current mirror markup parse into the same tags map.
+    final List<Element> tagDivs = _queryGalleryTagElements(tr);
+    return _parseGalleryTags(tagDivs);
   }
 
   static LinkedHashMap<String, List<GalleryTag>> _parseCompactGalleryTags(Element tr) {
+    final List<Element> tagDivs = _queryGalleryTagElements(tr);
+    return _parseGalleryTags(tagDivs);
+  }
+
+  static List<Element> _queryGalleryTagElements(Element tr) {
+    return <Element>[
+      ...tr.querySelectorAll('.gt'),
+      ...tr.querySelectorAll('.gtl'),
+      ...tr.querySelectorAll('.gtw'),
+    ];
+  }
+
+  static LinkedHashMap<String, List<GalleryTag>> _parseGalleryTags(List<Element> tagDivs) {
     LinkedHashMap<String, List<GalleryTag>> tags = LinkedHashMap();
-    List<Element> tagDivs = tr.querySelectorAll('.gt').toList();
     for (Element tagDiv in tagDivs) {
       /// eg: language:english
-      String pair = tagDiv.attributes['title'] ?? '';
+      String pair = (tagDiv.attributes['title'] ?? '').trim();
       if (pair.isEmpty) {
         continue;
       }
 
       /// some tag doesn't has a namespace
-      List<String> list = pair.split(':').toList();
-      String namespace = list[0].isNotEmpty ? list[0] : 'temp';
-      String key = list[1];
+      final int colon = pair.indexOf(':');
+      final String namespace = colon > 0 ? pair.substring(0, colon) : 'temp';
+      final String key = (colon >= 0 ? pair.substring(colon + 1) : pair).trim();
+      if (key.isEmpty) {
+        continue;
+      }
       TagData tagData = TagData(namespace: namespace, key: key);
+
+      final String tagClass = tagDiv.attributes['class'] ?? '';
+      final EHTagStatus tagStatus = tagClass.contains('gtl')
+          ? EHTagStatus.skepticism
+          : tagClass.contains('gtw')
+              ? EHTagStatus.incorrect
+              : EHTagStatus.confidence;
 
       String style = tagDiv.attributes['style'] ?? '';
       String? color = RegExp(r'color:#(.*?);').firstMatch(style)?.group(1);
       String? backgroundColor = RegExp(r'background:radial-gradient\(#.*,#(.*)\)').firstMatch(style)?.group(1);
+      final int? colorValue = color == null ? null : int.tryParse('FF$color', radix: 16);
+      final int? backgroundColorValue =
+          backgroundColor == null ? null : int.tryParse('FF$backgroundColor', radix: 16);
 
       tags.putIfAbsent(namespace, () => []).add(GalleryTag(
             tagData: tagData,
-            color: color == null ? null : Color(int.parse('FF$color', radix: 16)),
-            backgroundColor: backgroundColor == null ? null : Color(int.parse('FF$backgroundColor', radix: 16)),
+            tagStatus: tagStatus,
+            color: colorValue == null ? null : Color(colorValue),
+            backgroundColor: backgroundColorValue == null ? null : Color(backgroundColorValue),
           ));
     }
     return tags;

@@ -22,6 +22,44 @@ const String _mirrorDetailHtml = '''
 </body></html>
 ''';
 
+/// 镜像扩展列表（`?inline_set=dm_e`）真实 `.itg.glte` 结构的最小片段：
+/// 标签表在 `.gl4e > div:nth-child(2) > table`，节点是 `.gt` / `.gtl` / `.gtw`。
+const String _mirrorExtendedListHtml = '''
+<html><body>
+<table class="itg glte"><tbody>
+<tr>
+<td>
+  <div class="gl1e"><div><a href="https://exhentai.org/g/123/0123456789/"><img src="https://example.com/cover.jpg" style="height:100px;width:100px"></a></div></div>
+</td>
+<td>
+  <div class="gl3e">
+    <div><a href="https://exhentai.org/uploader/tester">tester</a></div>
+    <div id="posted_123">2026-01-01</div>
+    <div class="ir" style="background-position:-16px -1px;opacity:1"></div>
+    <div>filler</div>
+    <div>12 pages</div>
+    <div>extra</div>
+  </div>
+  <div class="gl2e"><div><a href="https://exhentai.org/g/123/0123456789/">
+    <span class="glink">Sample Title</span>
+    <span class="cn">Doujinshi</span>
+    <div class="gl4e">
+      <div></div>
+      <div>
+        <table><tbody><tr><td>
+          <div class="gt" title="language:chinese" style="color:#ffffff;background:radial-gradient(#000000,#123456)"><a href="/tag/language:chinese">chinese</a></div>
+          <div class="gtl" title="parody:alpha" style="color:#ffffff;"><a href="/tag/parody:alpha">alpha</a></div>
+          <div class="gtw" title="female:very long hair" style=""><a href="/tag/female:very long hair">very long hair</a></div>
+        </td></tr></tbody></table>
+      </div>
+    </div>
+  </a></div></div>
+</td>
+</tr>
+</tbody></table>
+</body></html>
+''';
+
 Gallery _g(int gid, {List<String> parodyKeys = const [], bool emptyTags = false}) {
   final LinkedHashMap<String, List<GalleryTag>> tags = LinkedHashMap<String, List<GalleryTag>>();
   if (!emptyTags) {
@@ -51,6 +89,17 @@ void main() {
     expect(parsed.tags['language']?.map((t) => t.tagData.key).toList(), ['chinese']);
     expect(parsed.tags['parody']?.map((t) => t.tagData.key).toList(), ['alpha', 'beta']);
     expect(parsed.tags['female']?.map((t) => t.tagData.key).toList(), ['very long hair']);
+  });
+
+  test('镜像扩展列表（inline_set=dm_e）直接解析出 tags 与 uploader', () {
+    final info = EHSpiderParser.galleryPage2GalleryPageInfo(Headers(), _mirrorExtendedListHtml);
+    expect(info.galleries, hasLength(1));
+    final gallery = info.galleries.single;
+    expect(gallery.gid, 123);
+    expect(gallery.uploader, 'tester');
+    expect(gallery.tags['language']?.single.tagData.key, 'chinese');
+    expect(gallery.tags['parody']?.single.tagData.key, 'alpha');
+    expect(gallery.tags['female']?.single.tagData.key, 'very long hair');
   });
 
   test('镜像后台单原作判定：多原作丢弃，单原作保留', () {

@@ -9,9 +9,8 @@ import 'package:jhentai/src/service/log.dart';
 import 'package:jhentai/src/utils/eh_spider_parser.dart';
 import 'package:jhentai/src/utils/single_parody_filter_util.dart';
 
-/// 镜像接管列表页后 HTML 里没有标签（镜像不提供 Extended 排版），
-/// 客户端仍需要 parody / language / uploader 等标签做过滤。
-/// 这里对缺少标签的画廊走一次 gdata 批量补齐，保证过滤规则与原站行为一致。
+/// 列表请求使用扩展排版（`inline_set=dm_e`）时 HTML 已直接带标签；只有旧响应或
+/// 回退排版缺标签时才走这里兜底，保证过滤规则与原站行为一致。
 ///
 /// 只补当前这页（最多 [maxGalleries] 条），gdata 失败时保持原样——
 /// 宁可让这批画廊少一层过滤，也不要让整页列表变空。
@@ -57,8 +56,7 @@ Future<int> backfillMissingGalleryTags(
   return filled;
 }
 
-/// 镜像浏览模式：gdata（原站 `api.php`）在镜像模式禁止访问且会漏回原站吃 IP ban，
-/// 镜像缩略图列表页又既没有标签也没有上传者；两者只能从镜像详情页一次补齐
+/// 扩展列表缺标签/上传者时（回退缩略图排版或旧响应），从镜像详情页一次补齐
 /// （标签在 `#taglist`，上传者在 `#gdn > a`），供本地屏蔽规则（tag / uploader）
 /// 与「仅单原作」判定使用。
 ///

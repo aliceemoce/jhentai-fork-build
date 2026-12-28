@@ -14,7 +14,6 @@ import 'package:jhentai/src/model/search_config.dart';
 import 'package:jhentai/src/network/eh_request.dart';
 import 'package:jhentai/src/service/gallery_engagement_stats_store.dart';
 import 'package:jhentai/src/service/log.dart';
-import 'package:jhentai/src/service/my_tags_block_sync.dart';
 import 'package:jhentai/src/service/stats_search_list_store.dart';
 import 'package:jhentai/src/setting/preference_setting.dart';
 import 'package:jhentai/src/utils/eh_spider_parser.dart';
@@ -182,9 +181,6 @@ class GalleryStatsRankService extends GetxService {
     CancelToken? cancelToken,
   }) async {
     rankRunning = true;
-    // 次数搜索/排行开始前按需刷新账号 My Tags Hidden 到本地同步规则，
-    // 让镜像模式下本次统计使用账号当前屏蔽内容，而不是启动时的旧快照。
-    await MyTagsBlockSync.ensureHiddenRulesFresh();
     int maxListInFlight = 0;
     int maxDetailInFlight = 0;
     int listPagesFetched = 0;
@@ -197,7 +193,8 @@ class GalleryStatsRankService extends GetxService {
     /// 「仅单原作」用它当权威判定，不依赖被 IP 封禁的 gdata。
     final Set<int> multiParodyGids = <int>{};
     /// 命中本地屏蔽规则（含账号 Hidden 同步下来的 `site_hidden_sync/*` 标签规则）的 gid：
-    /// 结果、进度与缓存都要剔除，镜像列表页不带标签，必须等详情页顺带返回 tags/uploader 后再判定。
+    /// 结果、进度与缓存都要剔除。扩展列表（`inline_set=dm_e`）已直接带 tags/uploader，
+    /// 列表阶段即可判定并剔除；只有旧缓存或回退排版缺标签时，等详情页返回 tags/uploader 后再判定。
     final Set<int> blockedGids = <int>{};
     final bool singleParodyOn = preferenceSetting.onlySingleParody.value;
     final SearchConfig resolvedConfig = _resolveSearchConfig(scope: scope, searchConfig: searchConfig);
@@ -289,7 +286,8 @@ class GalleryStatsRankService extends GetxService {
     }
 
     /// 与基础搜索 / 自动下载同口径：用 [applySearchFilters] 判定单本是否被本地屏蔽规则命中。
-    /// 镜像列表页没有标签/上传者，只有详情页返回后才真正跑得动 tag / uploader / Hidden 同步组规则。
+    /// 扩展列表已带 tags/uploader 时在列表阶段直接生效；旧缓存或回退排版缺标签时，
+    /// 详情页返回后还会在 [applyDetailVerdicts] 再收口一次。
     Future<bool> isBlockedByLocalRules(Gallery gallery) async {
       final List<Gallery> kept = await applySearchFilters(
         <Gallery>[gallery],

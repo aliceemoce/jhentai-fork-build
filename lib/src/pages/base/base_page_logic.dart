@@ -34,7 +34,6 @@ import '../../service/gallery_download_service.dart';
 import '../../service/gallery_title_service.dart';
 import '../../service/archive_download_service.dart';
 import '../../service/log.dart';
-import '../../service/my_tags_block_sync.dart';
 import '../../utils/route_util.dart';
 import '../../utils/snack_util.dart';
 import '../../utils/toast_util.dart';
@@ -939,13 +938,8 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
       _cleanDuplicateGallery(galleries);
     }
 
-    /// 镜像模式没有站点侧账号过滤：过滤前按需刷新账号 My Tags Hidden 到本地规则，
-    /// 避免程序长开时账号刚改的 Hidden 仍按旧快照放行。
-    if (mirrorDownloadSetting.enableMirrorBrowse.isTrue) {
-      await MyTagsBlockSync.ensureHiddenRulesFresh();
-    }
-
-    /// 镜像缩略图列表页不带标签也不带上传者（`itg gld` 排版），不能整段跳过过滤
+    /// 扩展列表（`inline_set=dm_e`）已直接返回 tags 与 uploader；仅当镜像回退到
+    /// 缩略图排版或响应缺标签时，才走下面的详情页/补齐兜底，不能整段跳过过滤
     /// （那等于本地屏蔽规则和「仅单原作」在镜像模式下全部失效）：
     /// - 不依赖标签的规则（gid / 标题，含「已删下载记录」、手动删除）当场过滤，屏蔽项不在首屏闪出；
     /// - 依赖标签 / 上传者的规则与「仅单原作」用镜像详情页 `#taglist` / `#gdn` 补全后判定，
@@ -962,7 +956,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
       return locallyFiltered;
     }
 
-    // 镜像列表页不带标签，先批量补齐再翻译/过滤，保证过滤规则与原站一致。
+    // 正常情况下扩展列表已带标签，这里只给少量仍缺标签的条目做兜底补齐。
     await backfillMissingGalleryTags(galleries);
     await _translateGalleryTagsIfNeeded(galleries);
 
@@ -993,7 +987,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
     return filteredGallerys;
   }
 
-  /// 镜像列表页无标签时的后台过滤：用镜像详情页 `#taglist` / `#gdn` 补齐 tags 与
+  /// 镜像列表响应缺标签时的后台兜底过滤：用镜像详情页 `#taglist` / `#gdn` 补齐 tags 与
   /// uploader，再执行本地屏蔽规则（tag / uploader / 站点 Hidden 同步组）与
   /// 「仅单原作」判定，只把命中的画廊从已显示列表移除，不阻塞首屏；不调用原站 gdata。
   /// 只在确实存在依赖标签的规则或开了「仅单原作」时才抓详情页；取不到标签一律保留。

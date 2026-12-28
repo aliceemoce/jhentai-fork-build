@@ -1,11 +1,7 @@
-import 'dart:async';
-
-import 'package:get/get.dart';
 import 'package:jhentai/src/model/tag_set.dart';
 import 'package:jhentai/src/network/eh_request.dart';
 import 'package:jhentai/src/service/local_block_rule_service.dart';
 import 'package:jhentai/src/service/log.dart';
-import 'package:jhentai/src/setting/mirror_download_setting.dart';
 import 'package:jhentai/src/setting/my_tags_setting.dart';
 import 'package:jhentai/src/setting/user_setting.dart';
 import 'package:jhentai/src/utils/uuid_util.dart';
@@ -19,69 +15,7 @@ class MyTagsBlockSync {
   static bool _pullingFromSite = false;
   static bool _pushBusy = false;
 
-  static const Duration autoRefreshMaxAge = Duration(seconds: 60);
-  static DateTime? _lastHiddenPullAt;
-  static DateTime? _lastHiddenRefreshAttemptAt;
-  static Future<void>? _hiddenRefreshInFlight;
-
   static bool get isPullingFromSite => _pullingFromSite;
-
-  /// 镜像浏览是匿名请求，站点不会替我们应用账号 My Tags Hidden；本地
-  /// `site_hidden_sync/*` 只是上次同步的快照。列表过滤 / 次数搜索开始前调用：
-  /// 距上次尝试超过 [maxAge] 就重新从账号拉一次 My Tags 并替换本地同步组，
-  /// 失败保留现有规则、不打空，也不把 Cookie 发给普通匿名镜像。
-  static Future<void> ensureHiddenRulesFresh({
-    bool force = false,
-    Duration maxAge = autoRefreshMaxAge,
-    int timeoutMs = 4000,
-  }) async {
-    if (!mirrorDownloadSetting.enableMirrorBrowse.isTrue) {
-      return;
-    }
-    if (!userSetting.hasLoggedIn()) {
-      return;
-    }
-    final DateTime now = DateTime.now();
-    if (!force) {
-      final DateTime? lastAttempt = _lastHiddenRefreshAttemptAt;
-      if (lastAttempt != null && now.difference(lastAttempt) < maxAge) {
-        return;
-      }
-    }
-    final Future<void>? running = _hiddenRefreshInFlight;
-    if (running != null) {
-      await running;
-      return;
-    }
-    final Future<void> task = _refreshHiddenRulesFromSite(timeoutMs: timeoutMs);
-    _hiddenRefreshInFlight = task;
-    try {
-      await task;
-    } finally {
-      if (identical(_hiddenRefreshInFlight, task)) {
-        _hiddenRefreshInFlight = null;
-      }
-    }
-  }
-
-  static Future<void> _refreshHiddenRulesFromSite({required int timeoutMs}) async {
-    _lastHiddenRefreshAttemptAt = DateTime.now();
-    try {
-      final MyTagsRefreshResult result = await myTagsSetting.refreshAllOnlineTagSets(
-        timeoutMs: timeoutMs,
-        includeOtherTagSets: false,
-        maxAttempts: 1,
-      );
-      if (!result.ok) {
-        log.info(
-          'MyTagsBlockSync auto refresh failed (${result.error ?? result.message}); '
-          'keep local hidden rules from ${_lastHiddenPullAt?.toIso8601String() ?? "previous snapshot"}',
-        );
-      }
-    } catch (e, s) {
-      log.error('MyTagsBlockSync auto refresh failed, keep existing local hidden rules', e, s);
-    }
-  }
 
   /// Each Hidden expression must be its own group: within a group rules are AND.
   static String groupIdForExpression(String expression) => '$siteHiddenSyncGroupId/$expression';
@@ -146,8 +80,6 @@ class MyTagsBlockSync {
         }
         expressions.add(expression);
       }
-      _lastHiddenPullAt = DateTime.now();
-      _lastHiddenRefreshAttemptAt = _lastHiddenPullAt;
       log.info('MyTagsBlockSync pullHiddenToLocal count=${expressions.length}');
       return {
         'ok': true,

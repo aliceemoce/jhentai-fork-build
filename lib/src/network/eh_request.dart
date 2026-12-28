@@ -967,13 +967,17 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     if (effectiveConfig != null) {
       effectiveConfig = withExactTagSiteFiltersIfNeeded(effectiveConfig);
     }
+    final bool isFavoriteList = effectiveConfig?.searchType == SearchType.favorite;
     final Map<String, dynamic> queryParameters = {
       if (prevGid != null) 'prev': prevGid,
       if (nextGid != null) 'next': nextGid,
       if (seek != null) 'seek': DateFormat('yyyy-MM-dd').format(seek),
       ...?effectiveConfig?.toQueryParameters(),
-      /// Extended list HTML includes tags so client-side single-parody filter can work.
-      if (preferenceSetting.onlySingleParody.value) 'inline_set': 'dm_e',
+      /// Extended list HTML carries tags/uploader directly, so local block rules,
+      /// account Hidden rules and single-parody filtering run at list stage without
+      /// opening every gallery detail page. Favorites uses inline_set for its sort
+      /// order (fs_p/fs_f), so leave that page's value untouched.
+      if (!isFavoriteList) 'inline_set': 'dm_e',
     };
     if (effectiveConfig != null && searchConfigHasExactTagToken(effectiveConfig)) {
       queryParameters['f_sft'] = 'on';
@@ -1969,7 +1973,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
       if (queryParameters != null)
         for (final MapEntry<String, dynamic> entry in queryParameters.entries)
           entry.key: '${entry.value}',
-    }..remove('inline_set');
+    };
     final Uri effectiveOriginUri =
         mergedQuery.isEmpty ? originUri : originUri.replace(queryParameters: mergedQuery);
 

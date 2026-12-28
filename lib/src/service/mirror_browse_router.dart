@@ -139,8 +139,7 @@ class MirrorBrowseRouter {
     final String path = originUri.path.isEmpty ? '/' : originUri.path;
     final Map<String, String> query =
         Map<String, String>.from(baseUri.queryParameters)
-          ..addAll(originUri.queryParameters)
-          ..remove('inline_set');
+          ..addAll(originUri.queryParameters);
     applyReverseProxyTarget(query, originUri);
     return Uri(
       scheme: baseUri.scheme,

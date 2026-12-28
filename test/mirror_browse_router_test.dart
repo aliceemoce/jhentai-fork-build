@@ -90,7 +90,7 @@ void main() {
   });
 
   group('buildMirrorUrl', () {
-    test('保留路径与原站 query（镜像支持 ?next / ?f_search），只剥掉 inline_set', () {
+    test('保留路径与原站 query（镜像支持 ?next / ?f_search / inline_set）', () {
       expect(
         MirrorBrowseRouter.buildMirrorUrl(
             Uri.parse('https://exhentai.org/g/4381169/bd698c8136/'),
@@ -105,10 +105,10 @@ void main() {
       );
       expect(
         MirrorBrowseRouter.buildMirrorUrl(
-          Uri.parse('https://exhentai.org/?f_search=test&inline_set=ts_l'),
+          Uri.parse('https://exhentai.org/?f_search=test&inline_set=dm_e'),
           'https://ex.moonchan.xyz',
         ),
-        'https://ex.moonchan.xyz/?f_search=test',
+        'https://ex.moonchan.xyz/?f_search=test&inline_set=dm_e',
       );
     });
 
@@ -118,7 +118,7 @@ void main() {
           Uri.parse('https://exhentai.org/?f_search=test&inline_set=ts_l'),
           'https://proxy.4545810.xyz/?proxy_host=e-hentai.org&proxy_scheme=https',
         ),
-        'https://proxy.4545810.xyz/?proxy_host=exhentai.org&proxy_scheme=https&f_search=test',
+        'https://proxy.4545810.xyz/?proxy_host=exhentai.org&proxy_scheme=https&f_search=test&inline_set=ts_l',
       );
       expect(
         MirrorBrowseRouter.buildMirrorUrl(
@@ -134,6 +134,26 @@ void main() {
         ),
         'https://proxy.moonchan.xyz/g/4189443/01f3f0c373/?proxy_host=e-hentai.org&proxy_scheme=https',
       );
+    });
+
+    test('通用反代保留全部搜索/翻页/展示参数，不丢任一筛选项', () {
+      final Uri origin = Uri.parse(
+        'https://exhentai.org/?f_search=foo&f_cats=1016&f_sh=on&f_sto=on&f_spf=15&f_spt=120'
+        '&f_srdd=4&f_sfl=on&f_sfu=on&f_sft=on&favcat=0&inline_set=dm_e&prev=100&next=99&seek=2026-01-02',
+      );
+      final Uri mirrored = Uri.parse(MirrorBrowseRouter.buildMirrorUrl(
+        origin,
+        'https://proxy.moonchan.xyz/?proxy_host=e-hentai.org&proxy_scheme=https',
+      ));
+      final Map<String, String> actual = mirrored.queryParameters;
+      expect(mirrored.host, 'proxy.moonchan.xyz');
+      expect(mirrored.path, '/');
+      expect(actual['proxy_host'], 'exhentai.org');
+      expect(actual['proxy_scheme'], 'https');
+      for (final MapEntry<String, String> entry in origin.queryParameters.entries) {
+        expect(actual[entry.key], entry.value, reason: '镜像改写丢失参数 ${entry.key}');
+      }
+      expect(actual.length, origin.queryParameters.length + 2);
     });
 
     test('/gallerytorrents.php 与 /torrent/*.torrent 也能拼出镜像地址', () {

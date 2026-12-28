@@ -76,11 +76,7 @@ class MyTagsSetting with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean 
     await refreshAllOnlineTagSets();
   }
 
-  Future<MyTagsRefreshResult> refreshAllOnlineTagSets({
-    int? timeoutMs,
-    bool includeOtherTagSets = true,
-    int maxAttempts = 3,
-  }) async {
+  Future<MyTagsRefreshResult> refreshAllOnlineTagSets({int? timeoutMs}) async {
     if (!userSetting.hasLoggedIn()) {
       return snapshotRefreshState(ok: false, error: 'not_logged_in');
     }
@@ -106,7 +102,7 @@ class MyTagsSetting with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean 
       defaultTagSetPageInfo = await retry(
         () => ehRequest.requestMyTagsPage(tagSetNo: defaultTagSetNo, parser: EHSpiderParser.myTagsPage2TagSetNamesAndTagSetsAndApikey),
         retryIf: (e) => e is DioException,
-        maxAttempts: maxAttempts,
+        maxAttempts: 3,
       );
     } on DioException catch (e) {
       log.error('getTagSetFailed'.tr, e.errorMsg);
@@ -132,13 +128,11 @@ class MyTagsSetting with JHLifeCircleBeanErrorCatch implements JHLifeCircleBean 
     log.info('refresh default tag set success, length: ${onlineTags[defaultTagSetNo]!.tags.length}');
 
     final List<Future<void>> others = [];
-    if (includeOtherTagSets) {
-      for (({int number, String name}) tagSet in defaultTagSetPageInfo.tagSets) {
-        if (tagSet.number == defaultTagSetNo) {
-          continue;
-        }
-        others.add(refreshOnlineTagSets(tagSet.number));
+    for (({int number, String name}) tagSet in defaultTagSetPageInfo.tagSets) {
+      if (tagSet.number == defaultTagSetNo) {
+        continue;
       }
+      others.add(refreshOnlineTagSets(tagSet.number));
     }
     if (others.isNotEmpty) {
       await Future.wait(others);
