@@ -394,7 +394,7 @@ void main() {
     test('derives mounted folder from downloaded gallery title in pure memory (no mount probe)', () {
       const int gid = 456001;
       const String title = 'A/B:C*title?.';
-      final String? previousMountRoot = googleDriveSetting.mountRootPath.value;
+      final String previousMountRoot = googleDriveSetting.mountRootPath.value;
       googleDriveSetting.mountRootPath.value = r'Z:\__no_such_jhentai_mount__';
       googleDriveUploadService.states[gid] = GoogleGalleryUploadState(
         gid: gid,
