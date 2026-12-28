@@ -4,7 +4,9 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:jhentai/src/database/database.dart';
 import 'package:jhentai/src/service/gallery_download/download_path_resolver.dart';
+import 'package:jhentai/src/service/gallery_download_service.dart';
 import 'package:jhentai/src/service/google_drive_api.dart';
 import 'package:jhentai/src/service/google_drive_upload_service.dart';
 import 'package:jhentai/src/setting/google_drive_setting.dart';
@@ -387,6 +389,54 @@ void main() {
         googleDriveUploadService.resolveMountedPathForCloudPath('gdrive:missing/0.webp'),
         isNull,
       );
+    });
+
+    test('derives mounted folder from downloaded gallery title in pure memory (no mount probe)', () {
+      const int gid = 456001;
+      const String title = 'A/B:C*title?.';
+      final String? previousMountRoot = googleDriveSetting.mountRootPath.value;
+      googleDriveSetting.mountRootPath.value = r'Z:\__no_such_jhentai_mount__';
+      googleDriveUploadService.states[gid] = GoogleGalleryUploadState(
+        gid: gid,
+        directCloud: true,
+        fileIds: <String, String>{'0.webp': 'file-456001'},
+      );
+      galleryDownloadService.galleries.add(const GalleryDownloadedData(
+        gid: gid,
+        token: 'tok',
+        title: title,
+        category: 'Doujinshi',
+        pageCount: 1,
+        galleryUrl: 'https://e-hentai.org/g/456001/tok/',
+        publishTime: '',
+        downloadStatusIndex: 4,
+        insertTime: '',
+        downloadOriginalImage: false,
+        priority: 0,
+        sortOrder: 0,
+        groupName: '默认',
+        tags: '',
+      ));
+      try {
+        final Stopwatch watch = Stopwatch()..start();
+        final String? resolved =
+            googleDriveUploadService.resolveMountedPathForCloudPath('gdrive:file-456001/0.webp', gid: gid);
+        watch.stop();
+
+        expect(resolved, isNotNull);
+        expect(resolved, contains('456001 - A B C title'));
+        expect(resolved!.endsWith('0.webp'), isTrue);
+        expect(
+          googleDriveUploadService.states[gid]!.galleryFolderName,
+          GoogleDriveUploadService.galleryFolderName(gid, title),
+        );
+        /// 纯内存路径：挂载盘不存在也不该有磁盘探测耗时。
+        expect(watch.elapsedMilliseconds, lessThan(500));
+      } finally {
+        googleDriveUploadService.states.remove(gid);
+        galleryDownloadService.galleries.removeWhere((GalleryDownloadedData g) => g.gid == gid);
+        googleDriveSetting.mountRootPath.value = previousMountRoot;
+      }
     });
   });
 

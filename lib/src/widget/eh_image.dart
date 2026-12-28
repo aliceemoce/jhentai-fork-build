@@ -18,7 +18,6 @@ import 'package:jhentai/src/service/image_disk_cache_service.dart';
 import 'package:jhentai/src/service/log.dart';
 import 'package:jhentai/src/service/mirror_download_service.dart';
 import 'package:jhentai/src/setting/advanced_setting.dart';
-import 'package:jhentai/src/setting/google_drive_setting.dart';
 import 'package:jhentai/src/setting/mirror_download_setting.dart';
 import 'package:jhentai/src/setting/style_setting.dart';
 import 'package:jhentai/src/utils/cookie_util.dart';
@@ -265,9 +264,10 @@ class _EHImageState extends State<EHImage> {
     if (isCloudDirect && resolvedMountedPath != null) {
       _cloudResolveRetryCount = 0;
     }
-    final bool cloudMountMissing = isCloudDirect && resolvedMountedPath == null && !io.Directory(googleDriveSetting.mountRootPath.value).existsSync();
+    /// 不在这里探测挂载盘（`Directory(...).existsSync()`）：G: 是 rclone WinFsp 网络盘，
+    /// build 里的同步探测会卡住 UI isolate；解析失败统一靠重试次数收口（10 次 × 2s）。
     final bool cloudAlreadyDisplayed = isCloudDirect && _cloudDisplayedPath == storedPath;
-    final bool cloudDirectWaiting = isCloudDirect && !cloudAlreadyDisplayed && resolvedMountedPath == null && (cloudMountMissing || _cloudResolveRetryCount < 10);
+    final bool cloudDirectWaiting = isCloudDirect && !cloudAlreadyDisplayed && resolvedMountedPath == null && _cloudResolveRetryCount < 10;
     if (cloudDirectWaiting) {
       _scheduleCloudResolveRetry();
     }

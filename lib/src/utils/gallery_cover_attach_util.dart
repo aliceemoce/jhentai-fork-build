@@ -35,14 +35,15 @@ bool galleryImageFileExists(String? storedPath, {int? gid}) {
     return false;
   }
   if (isGoogleDriveCloudPath(storedPath)) {
+    /// `gdrive:` 云端直存旧路径只能纯内存解析出挂载盘路径，绝不能对挂载盘 `G:` 做同步
+    /// `existsSync`：G: 是 rclone WinFsp 网络盘，一次未命中目录查找要等 rclone 拉远端
+    /// 目录（实测 20s+），封面挂载在 UI isolate 上同步跑会把搜索结果/列表整页卡死。
+    /// 能解析出挂载路径就按 DB 里 `downloaded` 的记录直接挂本地封面（与文件存在等价）。
     final String? resolved = googleDriveUploadService.resolveMountedPathForCloudPath(storedPath, gid: gid);
     if (resolved == null) {
       return false;
     }
-    if (!galleryDownloadService.isLocalStoragePathAvailable(resolved)) {
-      return false;
-    }
-    return File(resolved).existsSync();
+    return galleryDownloadService.isLocalStoragePathAvailable(resolved);
   }
   if (!galleryDownloadService.isLocalStoragePathAvailable(resolveGalleryImageAbsolutePath(storedPath))) {
     return false;

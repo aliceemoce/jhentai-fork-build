@@ -196,14 +196,18 @@ class GoogleDriveUploadService with JHLifeCircleBeanErrorCatch implements JHLife
     _refreshCounters();
   }
 
-  /// 旧版直存状态没有保存画廊目录名或状态被重建时：按画廊 gid 定位挂载盘目录。
+  /// 旧版直存状态没有保存画廊目录名或状态被重建时：按画廊 gid 还原挂载盘目录名。
+  ///
+  /// 这里是纯内存缓存。**禁止**探测挂载盘：`G:` 是 rclone WinFsp 网络盘，一次未命中的
+  /// `existsSync()` / `listSync()` 要等 rclone 拉取远端目录（实测 20s+），而本方法在 UI
+  /// isolate 上被搜索返回后的封面挂载、读图 build 同步调用，会直接把整个界面卡死。
   final Map<int, String> _galleryFolderByGidCache = <int, String>{};
 
-  /// 把旧 `gdrive:<fileId>/<fileName>` 记录解析为挂载盘真实文件路径。
+  /// 把旧 `gdrive:<fileId>/<fileName>` 记录解析为挂载盘真实文件路径（纯内存计算，不碰文件系统）。
   ///
   /// 先按上传状态里的 fileId 精确匹配；旧画廊状态被重建/裁剪导致 fileId 对不上时，
-  /// 用画廊 gid + 标题还原挂载盘目录（目录名 `<gid> - <sanitized title>`）再拼文件名。
-  /// 找不到时返回 null，阅读侧只显示本地文件失败占位，不再回退 Drive API 整文件下载。
+  /// 用画廊 gid + 标题按下载写入同一规则还原挂载盘目录（`galleryFolderName(gid, title)`）
+  /// 再拼文件名。找不到时返回 null，阅读侧走重试/占位，不再回退 Drive API 整文件下载。
   String? resolveMountedPathForCloudPath(String? storedPath, {int? gid}) {
     final ({String fileId, String fileName})? info = decodeGoogleDriveCloudPath(storedPath);
     if (info == null || info.fileName.isEmpty) {
@@ -239,8 +243,6 @@ class GoogleDriveUploadService with JHLifeCircleBeanErrorCatch implements JHLife
     if (cached != null) {
       return cached;
     }
-    final String base = p.join(googleDriveSetting.mountRootPath.value, googleDriveSetting.folderName.value);
-    final List<String> candidates = <String>[];
     GalleryDownloadedData? gallery;
     for (final GalleryDownloadedData item in galleryDownloadService.galleries) {
       if (item.gid == gid) {
@@ -248,92 +250,41 @@ class GoogleDriveUploadService with JHLifeCircleBeanErrorCatch implements JHLife
         break;
       }
     }
-    if (gallery != null) {
-      candidates.add(galleryFolderName(gid, gallery.title));
-      final String? sanitizedTitle = gallery.sanitizedTitle;
-      if (sanitizedTitle != null && sanitizedTitle.isNotEmpty) {
-        final String byStoredTitle = GoogleDriveApi.sanitizeFolderName('$gid - $sanitizedTitle');
-        if (!candidates.contains(byStoredTitle)) {
-          candidates.add(byStoredTitle);
-        }
-      }
+    if (gallery == null) {
+      return null;
     }
-    for (final String candidate in candidates) {
-      if (Directory(p.join(base, candidate)).existsSync()) {
-        _galleryFolderByGidCache[gid] = candidate;
-        return candidate;
-      }
-    }
-    try {
-      final Directory dir = Directory(base);
-      if (dir.existsSync()) {
-        final String prefix = '$gid - ';
-        for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {
-          if (entity is! Directory) {
-            continue;
-          }
-          final String name = p.basename(entity.path);
-          if (name.startsWith(prefix)) {
-            _galleryFolderByGidCache[gid] = name;
-            return name;
-          }
-        }
-      }
-    } catch (e) {
-      log.warning('Resolve mounted gallery folder by gid $gid failed: $e');
-    }
-    return null;
+    final String folder = galleryFolderName(gid, gallery.title);
+    _galleryFolderByGidCache[gid] = folder;
+    return folder;
   }
 
-  /// 旧版直存状态没有保存画廊目录名：用 DB 里的画廊标题按同一规则还原
-  /// `<gid> - <sanitized title>`，优先匹配挂载盘上实际存在的目录。
+  /// 旧版直存状态没有保存画廊目录名：用 DB 里的画廊标题按下载写入同一规则还原
+  /// `<gid> - <legacy sanitized title>`（旧 API 上传与直存下载建目录都用这个规则）。
   String? _resolveLegacyGalleryFolderName(GoogleGalleryUploadState state) {
     final String? known = state.galleryFolderName;
     if (known != null && known.isNotEmpty) {
       return known;
     }
-    GalleryDownloadedData? gallery;
-    for (final GalleryDownloadedData item in galleryDownloadService.galleries) {
-      if (item.gid == state.gid) {
-        gallery = item;
-        break;
-      }
-    }
-    if (gallery == null) {
+    final String? folder = _resolveGalleryFolderByGid(state.gid);
+    if (folder == null) {
       return null;
     }
-    final List<String> candidates = <String>[
-      galleryFolderName(state.gid, gallery.title),
-    ];
-    final String? sanitizedTitle = gallery.sanitizedTitle;
-    if (sanitizedTitle != null && sanitizedTitle.isNotEmpty) {
-      final String byStoredTitle = GoogleDriveApi.sanitizeFolderName('${state.gid} - $sanitizedTitle');
-      if (!candidates.contains(byStoredTitle)) {
-        candidates.add(byStoredTitle);
-      }
-    }
-    final String base = p.join(googleDriveSetting.mountRootPath.value, googleDriveSetting.folderName.value);
-    for (final String candidate in candidates) {
-      if (Directory(p.join(base, candidate)).existsSync()) {
-        state.galleryFolderName = candidate;
-        return candidate;
-      }
-    }
-    state.galleryFolderName = candidates.first;
-    return candidates.first;
+    state.galleryFolderName = folder;
+    return folder;
   }
 
   /// 列出挂载盘画廊目录中已有的图片文件名（供 BT 中转导入核对页数）。
   Future<List<String>> listMountedGalleryFiles(int gid, String title) async {
     final Directory dir = Directory(mountedGalleryDirPath(gid, title));
-    if (!dir.existsSync()) {
-      return <String>[];
-    }
     final List<String> result = <String>[];
-    await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
-      if (entity is File) {
-        result.add(p.basename(entity.path));
+    try {
+      await for (final FileSystemEntity entity in dir.list(followLinks: false)) {
+        if (entity is File) {
+          result.add(p.basename(entity.path));
+        }
       }
+    } on FileSystemException {
+      return <String>[];
     }
     return result;
   }
