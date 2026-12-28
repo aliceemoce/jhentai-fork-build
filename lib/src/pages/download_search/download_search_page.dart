@@ -207,6 +207,7 @@ class DownloadSearchPage extends StatelessWidget {
 
             return EHImage(
               galleryImage: image,
+              galleryGid: gallery.gid,
               containerWidth: UIConfig.downloadSearchPageCoverWidth,
               containerHeight: UIConfig.downloadSearchPageCoverHeight,
               containerColor: UIConfig.galleryCardBackGroundColor(context),

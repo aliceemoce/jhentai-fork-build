@@ -16,6 +16,7 @@ import 'package:jhentai/src/network/eh_request.dart';
 import 'package:jhentai/src/service/log.dart';
 import 'package:jhentai/src/service/mirror_download_service.dart';
 import 'package:jhentai/src/setting/advanced_setting.dart';
+import 'package:jhentai/src/setting/google_drive_setting.dart';
 import 'package:jhentai/src/setting/mirror_download_setting.dart';
 import 'package:jhentai/src/setting/style_setting.dart';
 import 'package:jhentai/src/utils/cookie_util.dart';
@@ -157,12 +158,35 @@ class _EHImageState extends State<EHImage> {
   /// 到底有没有真正取到字节（而不是停在解析阶段）。
   String? _lastLoggedUrl;
 
+  /// 云盘直读记录解析失败时的重试（例如刚登录时 rclone 挂载盘 `G:` 尚未就绪）。
+  Timer? _cloudResolveRetryTimer;
+  int _cloudResolveRetryCount = 0;
+
   @override
   void initState() {
     super.initState();
     if (widget.animateOnlyWhenVisible && !widget.disableAnimation && _canBeAnimated) {
       _startVisibilityCheck();
     }
+  }
+
+  @override
+  void dispose() {
+    _cloudResolveRetryTimer?.cancel();
+    super.dispose();
+  }
+
+  void _scheduleCloudResolveRetry() {
+    if (_cloudResolveRetryTimer != null) {
+      return;
+    }
+    _cloudResolveRetryTimer = Timer(const Duration(seconds: 2), () {
+      _cloudResolveRetryTimer = null;
+      _cloudResolveRetryCount++;
+      if (mounted) {
+        setState(() {});
+      }
+    });
   }
 
   /// Whether this image could be an animated webp/gif. Network images can't be
@@ -216,12 +240,20 @@ class _EHImageState extends State<EHImage> {
         : null;
     if (isCloudDirect && resolvedMountedPath != null) {
       widget.galleryImage.path = resolvedMountedPath;
+      _cloudResolveRetryCount = 0;
+    }
+    final bool cloudMountMissing = isCloudDirect && resolvedMountedPath == null && !io.Directory(googleDriveSetting.mountRootPath.value).existsSync();
+    final bool cloudDirectWaiting = isCloudDirect && resolvedMountedPath == null && (cloudMountMissing || _cloudResolveRetryCount < 10);
+    if (cloudDirectWaiting) {
+      _scheduleCloudResolveRetry();
     }
 
     Widget child = advancedSetting.inNoImageMode.isTrue
         ? const SizedBox()
         : isCloudDirect && resolvedMountedPath == null
-            ? const Center(child: Icon(Icons.broken_image_outlined))
+            ? (cloudDirectWaiting
+                ? Center(child: UIConfig.loadingAnimation(context))
+                : const Center(child: Icon(Icons.broken_image_outlined)))
             : shouldLoadGalleryImageFromFile(widget.galleryImage)
                 ? buildFileImage(context)
                 : buildNetworkImage(context);

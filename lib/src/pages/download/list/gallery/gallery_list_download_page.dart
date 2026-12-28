@@ -373,6 +373,7 @@ class GalleryListDownloadPage extends StatelessWidget with Scroll2TopPageMixin, 
 
             return EHImage(
               galleryImage: image,
+              galleryGid: gallery.gid,
               containerWidth: UIConfig.downloadPageCoverWidth,
               containerHeight: UIConfig.downloadPageCoverHeight,
               borderRadius: BorderRadius.circular(UIConfig.downloadPageCardBorderRadius),

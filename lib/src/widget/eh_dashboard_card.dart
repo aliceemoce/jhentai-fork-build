@@ -54,6 +54,7 @@ class _EHDashboardCardState extends State<EHDashboardCard> {
       containerHeight: UIConfig.dashboardCardSize,
       containerWidth: UIConfig.dashboardCardSize,
       galleryImage: image,
+      galleryGid: widget.gallery.gid,
       fit: BoxFit.cover,
       completedWidgetBuilder: (_) {
         Get.engine.addPostFrameCallback((_) {

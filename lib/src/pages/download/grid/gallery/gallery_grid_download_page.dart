@@ -243,7 +243,7 @@ class GalleryGridDownloadPage extends StatelessWidget with Scroll2TopPageMixin, 
                     );
                   }
 
-                  Widget cover = buildGroupInnerImage(image);
+                  Widget cover = buildGroupInnerImage(image, galleryGid: gallery.gid);
 
                   if (logic.downloadService.galleryDownloadInfos[gallery.gid]?.downloadProgress.downloadStatus == DownloadStatus.downloaded) {
                     return cover;
@@ -343,7 +343,7 @@ class GalleryGridDownloadPage extends StatelessWidget with Scroll2TopPageMixin, 
             return GalleryCoverPlaceholder(gid: gallery.gid, title: galleryTitleService.display(gallery.gid, gallery.title));
           }
 
-          return buildGalleryImage(image);
+          return buildGalleryImage(image, galleryGid: gallery.gid);
         });
       },
     );
