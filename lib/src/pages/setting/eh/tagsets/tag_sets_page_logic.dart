@@ -186,7 +186,7 @@ class TagSetsLogic extends GetxController with Scroll2TopLogicMixin {
 
     getCurrentTagSet();
     
-    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo);
+    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo, syncHiddenToLocal: state.currentTagSetNo == MyTagsSetting.defaultTagSetNo);
   }
 
   /// Pack all edited fields (status / weight / color) into one API call.
@@ -201,7 +201,7 @@ class TagSetsLogic extends GetxController with Scroll2TopLogicMixin {
 
     await _updateTag(newTag);
 
-    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo);
+    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo, syncHiddenToLocal: state.currentTagSetNo == MyTagsSetting.defaultTagSetNo);
   }
 
   Future<void> handleUpdateTagColor(int tagSetIndex, Color? newColor) async {
@@ -213,7 +213,7 @@ class TagSetsLogic extends GetxController with Scroll2TopLogicMixin {
     tagSet.backgroundColor = newColor;
     await _updateTag(tagSet);
 
-    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo);
+    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo, syncHiddenToLocal: state.currentTagSetNo == MyTagsSetting.defaultTagSetNo);
   }
 
   Future<void> handleUpdateTagWeight(int tagSetIndex, String value) async {
@@ -244,7 +244,7 @@ class TagSetsLogic extends GetxController with Scroll2TopLogicMixin {
 
     await _updateTag(tagSet);
 
-    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo);
+    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo, syncHiddenToLocal: state.currentTagSetNo == MyTagsSetting.defaultTagSetNo);
   }
 
   Future<void> deleteTag(int tagSetIndex) async {
@@ -282,7 +282,7 @@ class TagSetsLogic extends GetxController with Scroll2TopLogicMixin {
     state.updateTagState = LoadingState.idle;
     updateSafely([bodyId]);
 
-    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo);
+    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo, syncHiddenToLocal: state.currentTagSetNo == MyTagsSetting.defaultTagSetNo);
   }
 
   Future<void> showBottomSheet(int index, BuildContext context, {Offset? position}) async {
@@ -367,7 +367,7 @@ class TagSetsLogic extends GetxController with Scroll2TopLogicMixin {
     toast('success'.tr);
     updateSafely(['$tagId::${tag.tagId}']);
 
-    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo);
+    myTagsSetting.refreshOnlineTagSets(state.currentTagSetNo, syncHiddenToLocal: state.currentTagSetNo == MyTagsSetting.defaultTagSetNo);
   }
 
   Future<void> _translateTagNamesIfNeeded() async {
