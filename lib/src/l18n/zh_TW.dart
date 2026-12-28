@@ -56,6 +56,12 @@ class zh_TW {
 
       /// update dialog
       'availableUpdate': '有可用的更新!',
+  'selfUpdateDownloadRestart': '下載並重啟更新',
+  'selfUpdateDownloading': '下載中',
+  'selfUpdateVerifying': '校驗中',
+  'selfUpdateExtracting': '解壓中',
+  'selfUpdateRestarting': '正在重啟…',
+  'selfUpdateFailed': '更新失敗',
       'LatestVersion': '最新版本',
       'CurrentVersion': '目前版本',
       'check': '查看',

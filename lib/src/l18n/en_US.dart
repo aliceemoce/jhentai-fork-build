@@ -55,6 +55,12 @@ class en_US {
 
       /// update dialog
       'availableUpdate': 'Available Update!',
+  'selfUpdateDownloadRestart': 'Download & restart update',
+  'selfUpdateDownloading': 'Downloading',
+  'selfUpdateVerifying': 'Verifying',
+  'selfUpdateExtracting': 'Extracting',
+  'selfUpdateRestarting': 'Restarting…',
+  'selfUpdateFailed': 'Update failed',
       'LatestVersion': 'Latest Ver',
       'CurrentVersion': 'Current Ver',
       'check': 'Check',

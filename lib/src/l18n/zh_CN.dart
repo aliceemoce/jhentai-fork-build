@@ -54,6 +54,12 @@ class zh_CN {
 
       /// update dialog
       'availableUpdate': '有可用的更新!',
+  'selfUpdateDownloadRestart': '下载并重启更新',
+  'selfUpdateDownloading': '下载中',
+  'selfUpdateVerifying': '校验中',
+  'selfUpdateExtracting': '解压中',
+  'selfUpdateRestarting': '正在重启…',
+  'selfUpdateFailed': '更新失败',
       'LatestVersion': '最新版本',
       'CurrentVersion': '当前版本',
       'check': '查看',

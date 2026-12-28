@@ -57,6 +57,12 @@ class pt_BR {
 
       /// update dialog
       'availableUpdate': 'Atualização disponível!',
+  'selfUpdateDownloadRestart': 'Baixar e reiniciar atualização',
+  'selfUpdateDownloading': 'Baixando',
+  'selfUpdateVerifying': 'Verificando',
+  'selfUpdateExtracting': 'Extraindo',
+  'selfUpdateRestarting': 'Reiniciando…',
+  'selfUpdateFailed': 'Falha na atualização',
       'LatestVersion': 'Latest Ver',
       'CurrentVersion': 'Current Ver',
       'check': 'Checar',

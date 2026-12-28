@@ -106,3 +106,77 @@ jobs:
           path: build/windows/x64/runner/Release/**
           retention-days: 3
           if-no-files-found: error
+
+  # F121：自更新更新源——把 Windows 产物打成 zip 并连同 latest.json 发成 GitHub Release 资产
+  # （JHenTai-fork-<version>-windows.zip + latest.json，含 version/build/sha256/url/notes）。
+  release:
+    needs:
+      - windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download windows release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: jhentai-windows-release
+          path: dist/JHenTai-fork-windows
+
+      - name: Package zip and latest.json
+        id: pkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -E '^version:' pubspec.yaml | head -1 | awk '{print $2}' | tr -d '\r')
+          BUILD=${VERSION##*+}
+          NAME="JHenTai-fork-${VERSION}-windows"
+          mv dist/JHenTai-fork-windows "dist/${NAME}"
+          (cd "dist/${NAME}" && zip -qr "../${NAME}.zip" .)
+          SHA=$(sha256sum "dist/${NAME}.zip" | awk '{print $1}')
+          export VERSION BUILD SHA NAME
+          python3 - <<'PY'
+          import json, os
+          version = os.environ['VERSION']
+          name = os.environ['NAME']
+          url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/v{version}/{name}.zip"
+          notes = ''
+          try:
+              with open('CHANGELOG.md', encoding='utf-8') as f:
+                  for line in f:
+                      if line.startswith('## '):
+                          notes = line[3:].strip()
+                          break
+          except OSError:
+              notes = f'JHenTai fork {version}'
+          data = {
+              'version': version,
+              'build': int(os.environ['BUILD']),
+              'sha256': os.environ['SHA'],
+              'url': url,
+              'notes': notes,
+          }
+          with open('dist/latest.json', 'w', encoding='utf-8') as f:
+              json.dump(data, f, ensure_ascii=False)
+          print(json.dumps(data, ensure_ascii=False))
+          PY
+          cat dist/latest.json
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+          NAME: ${{ steps.pkg.outputs.name }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "JHenTai fork ${VERSION}" --notes "Automated build ${VERSION}"
+          fi
+          gh release upload "$TAG" "dist/${NAME}.zip" dist/latest.json --clobber

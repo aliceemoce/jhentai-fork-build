@@ -1793,6 +1793,22 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     return _parseResponse(response, parser);
   }
 
+  /// F121：自更新下载安装包（走同一条代理/直连链路，支持进度回调）。
+  Future<Response> downloadToFile({
+    required String url,
+    required String savePath,
+    ProgressCallback? onReceiveProgress,
+    CancelToken? cancelToken,
+  }) {
+    return _dio.download(
+      url,
+      savePath,
+      onReceiveProgress: onReceiveProgress,
+      cancelToken: cancelToken,
+      deleteOnError: true,
+    );
+  }
+
   Future<Response> head<T>({required String url, CancelToken? cancelToken, Options? options}) {
     return _dio.head(
       url,

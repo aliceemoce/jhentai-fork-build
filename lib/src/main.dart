@@ -87,6 +87,7 @@ import 'package:jhentai/src/l18n/locale_text.dart';
 import 'package:jhentai/src/service/log.dart';
 import 'package:jhentai/src/service/desktop_settings_importer.dart';
 import 'package:jhentai/src/utils/windows_single_instance.dart';
+import 'package:jhentai/src/service/self_update_service.dart';
 import 'package:jhentai/src/service/session_lifecycle_service.dart';
 import 'package:jhentai/src/service/ui_freeze_watchdog.dart';
 
@@ -159,6 +160,10 @@ List<JHLifeCircleBean> lifeCircleBeans = [
 ];
 
 Future<void> main(List<String> args) async {
+  // F121：`--self-update-handoff=<oldPid>` 是旧进程无感重启时传给新版本进程的标记，
+  // 不能进入普通启动参数（否则首页会把未知参数当 URL 解析）。
+  final SelfUpdateHandoff? selfUpdateHandoff = parseSelfUpdateHandoffArg(args);
+  args = stripSelfUpdateHandoffArg(args);
   launchArguments = args;
 
   if (GetPlatform.isDesktop && runWebViewTitleBarWidget(args)) {
@@ -169,9 +174,21 @@ Future<void> main(List<String> args) async {
       args.contains('--stats-rank-search') ||
       args.contains('--verify-bt-download');
 
+  // F121：固定入口 exe（release 目录）启动时先看 `current.json` 指向的版本目录；
+  // 指向别的目录就把启动参数原样转交给那个版本的 exe，自己退出。
+  if (Platform.isWindows && !jhHeadlessCliMode && !GetPlatform.isWeb) {
+    if (await dispatchToCurrentSelfUpdateVersion(args)) {
+      log.info('Self-update: dispatched launch to current version directory.');
+      exit(0);
+    }
+  }
+
   /// 单实例必须用命名互斥抢在最前面：晚于服务初始化再做，第二个实例已经拉起
   /// 一个 Mihomo 子内核、占掉一批本地端口，镜像和代理链路会直接互相踩。
-  if (Platform.isWindows && !jhHeadlessCliMode && !acquireWindowsSingleInstance()) {
+  /// F121：无感重启交接的新版本进程最多等旧进程释放互斥 25 秒，不能当作重复实例直接退出。
+  if (Platform.isWindows &&
+      !jhHeadlessCliMode &&
+      !acquireWindowsSingleInstance(waitForExisting: selfUpdateHandoff != null ? const Duration(seconds: 25) : Duration.zero)) {
     log.warning('Another JHenTai desktop instance is already running; exit immediately.');
     exit(0);
   }
@@ -290,6 +307,11 @@ Future<void> main(List<String> args) async {
   // 记下首帧真正画出来的时刻。启动慢时靠这条能分清：是初始化慢，还是首帧慢。
   WidgetsBinding.instance.addPostFrameCallback((_) {
     log.info('Startup: first frame drawn in ${bootWatch.elapsedMilliseconds}ms');
+    // F121：无感重启交接的新版本首帧就绪后写 ready 标记，旧进程轮询到后退出。
+    if (selfUpdateHandoff != null) {
+      writeSelfUpdateReadyMarker(defaultSelfUpdateDataDir(), selfUpdateHandoff.oldPid);
+      log.info('Self-update: handoff ready marker written for old pid ${selfUpdateHandoff.oldPid}');
+    }
   });
 
   // 清理无界面的自动下载进程，并等它们真正退出。这两步要拉系统命令、还要等进程结束，

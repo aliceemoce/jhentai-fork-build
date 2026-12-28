@@ -56,6 +56,12 @@ class ko_KR {
 
       /// update dialog
       'availableUpdate': '사용 가능한 업데이트가 있습니다!',
+  'selfUpdateDownloadRestart': '다운로드 후 재시작하여 업데이트',
+  'selfUpdateDownloading': '다운로드 중',
+  'selfUpdateVerifying': '검증 중',
+  'selfUpdateExtracting': '압축 해제 중',
+  'selfUpdateRestarting': '재시작 중…',
+  'selfUpdateFailed': '업데이트 실패',
       'LatestVersion': 'Latest Ver',
       'CurrentVersion': 'Current Ver',
       'check': '확인: ',

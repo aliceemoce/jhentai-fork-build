@@ -56,6 +56,12 @@ class ru_RU {
 
       /// update dialog
       'availableUpdate': 'Доступно обновление!',
+  'selfUpdateDownloadRestart': 'Скачать и перезапустить обновление',
+  'selfUpdateDownloading': 'Загрузка',
+  'selfUpdateVerifying': 'Проверка',
+  'selfUpdateExtracting': 'Распаковка',
+  'selfUpdateRestarting': 'Перезапуск…',
+  'selfUpdateFailed': 'Ошибка обновления',
       'LatestVersion': 'Последняя версия',
       'CurrentVersion': 'Текущая версия',
       'check': 'Проверить',

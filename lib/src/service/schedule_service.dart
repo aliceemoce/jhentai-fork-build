@@ -34,10 +34,10 @@ import '../model/archive_bot_response/archive_bot_response.dart';
 import '../model/gallery_metadata.dart';
 import '../network/archive_bot_request.dart';
 import '../setting/advanced_setting.dart';
-import '../utils/version_util.dart';
 import '../widget/update_dialog.dart';
 import 'jh_service.dart';
 import 'image_disk_cache_service.dart';
+import 'self_update_service.dart';
 import 'local_config_service.dart';
 import 'log.dart';
 
@@ -71,21 +71,15 @@ class ScheduleService with JHLifeCircleBeanErrorCatch implements JHLifeCircleBea
       return;
     }
 
-    String url = 'https://api.github.com/repos/jiangtian616/JHenTai/releases';
-    String latestVersion;
-
-    try {
-      latestVersion = (await retry(
-        () => ehRequest.get(url: url, parser: EHSpiderParser.githubReleasePage2LatestVersion),
-        maxAttempts: 3,
-      ))
-          .trim()
-          .split('+')[0];
-    } on Exception catch (_) {
+    // F121：改查公开构建仓 `aliceemoce/jhentai-fork-build` 的 GitHub Release 资产 `latest.json`
+    // （version/build/sha256/url/notes），按 build 号比较；供弹窗「下载并重启更新」走自更新链路。
+    final SelfUpdateManifest? manifest = await selfUpdateService.fetchManifest();
+    if (manifest == null) {
       log.info('check update failed');
       return;
     }
 
+    final String latestVersion = 'v${manifest.version}';
     String? dismissVersion = await localConfigService.read(configKey: ConfigEnum.dismissVersion);
     if (dismissVersion == latestVersion) {
       return;
@@ -93,14 +87,15 @@ class ScheduleService with JHLifeCircleBeanErrorCatch implements JHLifeCircleBea
 
     PackageInfo packageInfo = await PackageInfo.fromPlatform();
     String currentVersion = 'v${packageInfo.version}'.trim();
-    log.info('Latest version:[$latestVersion], current version: [$currentVersion], current build: [${packageInfo.buildNumber}]');
+    final int currentBuild = int.tryParse(packageInfo.buildNumber) ?? 0;
+    log.info('Latest version:[$latestVersion], current version: [$currentVersion], current build: [$currentBuild], latest build: [${manifest.build}]');
 
-    if (compareVersion(currentVersion, latestVersion) >= 0) {
+    if (!manifest.isNewerThanBuild(currentBuild)) {
       return;
     }
 
     SchedulerBinding.instance.addPostFrameCallback((_) {
-      Get.dialog(UpdateDialog(currentVersion: currentVersion, latestVersion: latestVersion));
+      Get.dialog(UpdateDialog(currentVersion: currentVersion, manifest: manifest));
     });
   }
 
