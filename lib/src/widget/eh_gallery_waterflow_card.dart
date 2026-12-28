@@ -156,6 +156,7 @@ class EHGalleryWaterFlowCard extends StatelessWidget {
 
         return EHImage(
           galleryImage: gallery.cover,
+          galleryGid: gallery.gid,
           containerHeight: fittedSizes.destination.height,
           containerWidth: fittedSizes.destination.width,
           containerColor: UIConfig.waterFallFlowCardBackGroundColor(context),

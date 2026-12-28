@@ -1341,7 +1341,7 @@ class GalleryDownloadService extends GetxController
     galleryDownloadInfo.speedComputer.start();
     await _updateImageStatus(gallery, image, serialNo, DownloadStatus.downloading);
     await _updateGalleryDownloadStatus(gallery, DownloadStatus.downloading);
-    _deleteImageInDisk(image);
+    _deleteImageInDisk(image, gid: gallery.gid);
 
     update(['$galleryDownloadSuccessId::${gallery.gid}', '$galleryDownloadProgressId::${gallery.gid}']);
 
@@ -4476,10 +4476,10 @@ class GalleryDownloadService extends GetxController
     directory.deleteSync(recursive: true);
   }
 
-  void _deleteImageInDisk(GalleryImage image) {
+  void _deleteImageInDisk(GalleryImage image, {int? gid}) {
     String? storedPath = image.path;
     if (isGoogleDriveCloudPath(storedPath)) {
-      storedPath = googleDriveUploadService.resolveMountedPathForCloudPath(storedPath);
+      storedPath = googleDriveUploadService.resolveMountedPathForCloudPath(storedPath, gid: gid);
       if (storedPath == null) {
         return;
       }

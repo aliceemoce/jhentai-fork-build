@@ -667,6 +667,7 @@ class _ReadPageBodyState extends State<_ReadPageBody> with ScrollStatusListener,
         return LayoutBuilder(
           builder: (_, constraints) => EHImage(
             galleryImage: state.images[index]!,
+            galleryGid: state.readPageInfo.gid,
             containerHeight: constraints.maxHeight,
             containerWidth: constraints.maxWidth,
             borderRadius: BorderRadius.circular(8),

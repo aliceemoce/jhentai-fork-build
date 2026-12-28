@@ -109,6 +109,7 @@ class ThumbnailsPage extends StatelessWidget with Scroll2TopPageMixin {
                               return downloadedImage?.downloadStatus == DownloadStatus.downloaded
                                   ? EHImage(
                                 galleryImage: downloadedImage!,
+                                galleryGid: logic.detailsPageState.galleryDetails!.galleryUrl.gid,
                                 containerHeight: constraints.maxHeight,
                                 containerWidth: constraints.maxWidth,
                                 borderRadius: BorderRadius.circular(8),

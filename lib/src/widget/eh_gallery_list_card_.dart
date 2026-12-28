@@ -120,6 +120,7 @@ class EHGalleryListCard extends StatelessWidget {
   Widget buildGalleryCardCover(BuildContext context) {
     return EHImage(
       galleryImage: gallery.cover,
+      galleryGid: gallery.gid,
       containerColor: UIConfig.galleryCardBackGroundColor(context),
       containerHeight: withTags ? UIConfig.galleryCardHeight : UIConfig.galleryCardHeightWithoutTags,
       containerWidth: withTags ? UIConfig.galleryCardCoverWidth : UIConfig.galleryCardCoverWidthWithoutTags,

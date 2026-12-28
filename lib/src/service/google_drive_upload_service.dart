@@ -196,24 +196,91 @@ class GoogleDriveUploadService with JHLifeCircleBeanErrorCatch implements JHLife
     _refreshCounters();
   }
 
+  /// 旧版直存状态没有保存画廊目录名或状态被重建时：按画廊 gid 定位挂载盘目录。
+  final Map<int, String> _galleryFolderByGidCache = <int, String>{};
+
   /// 把旧 `gdrive:<fileId>/<fileName>` 记录解析为挂载盘真实文件路径。
   ///
-  /// 状态 JSON 保存了画廊目录名；找不到目录名时返回 null，阅读侧只显示本地文件失败占位，
-  /// 不再回退 Drive API 整文件下载。
-  String? resolveMountedPathForCloudPath(String? storedPath) {
+  /// 先按上传状态里的 fileId 精确匹配；旧画廊状态被重建/裁剪导致 fileId 对不上时，
+  /// 用画廊 gid + 标题还原挂载盘目录（目录名 `<gid> - <sanitized title>`）再拼文件名。
+  /// 找不到时返回 null，阅读侧只显示本地文件失败占位，不再回退 Drive API 整文件下载。
+  String? resolveMountedPathForCloudPath(String? storedPath, {int? gid}) {
     final ({String fileId, String fileName})? info = decodeGoogleDriveCloudPath(storedPath);
     if (info == null || info.fileName.isEmpty) {
       return null;
     }
+    final String base = p.join(googleDriveSetting.mountRootPath.value, googleDriveSetting.folderName.value);
     for (final GoogleGalleryUploadState state in states.values) {
+      if (gid != null && state.gid != gid) {
+        continue;
+      }
+
       /// 必须按 fileId 精确匹配：没有 fileId 记录的新状态或别的画廊不能误接旧路径。
       if (state.fileIds[info.fileName] != info.fileId) {
         continue;
       }
       final String? folder = _resolveLegacyGalleryFolderName(state);
       if (folder != null && folder.isNotEmpty) {
-        return p.join(googleDriveSetting.mountRootPath.value, googleDriveSetting.folderName.value, folder, info.fileName);
+        return p.join(base, folder, info.fileName);
       }
+    }
+
+    if (gid != null) {
+      final String? folder = _resolveGalleryFolderByGid(gid);
+      if (folder != null && folder.isNotEmpty) {
+        return p.join(base, folder, info.fileName);
+      }
+    }
+    return null;
+  }
+
+  String? _resolveGalleryFolderByGid(int gid) {
+    final String? cached = _galleryFolderByGidCache[gid];
+    if (cached != null) {
+      return cached;
+    }
+    final String base = p.join(googleDriveSetting.mountRootPath.value, googleDriveSetting.folderName.value);
+    final List<String> candidates = <String>[];
+    GalleryDownloadedData? gallery;
+    for (final GalleryDownloadedData item in galleryDownloadService.galleries) {
+      if (item.gid == gid) {
+        gallery = item;
+        break;
+      }
+    }
+    if (gallery != null) {
+      candidates.add(galleryFolderName(gid, gallery.title));
+      final String? sanitizedTitle = gallery.sanitizedTitle;
+      if (sanitizedTitle != null && sanitizedTitle.isNotEmpty) {
+        final String byStoredTitle = GoogleDriveApi.sanitizeFolderName('$gid - $sanitizedTitle');
+        if (!candidates.contains(byStoredTitle)) {
+          candidates.add(byStoredTitle);
+        }
+      }
+    }
+    for (final String candidate in candidates) {
+      if (Directory(p.join(base, candidate)).existsSync()) {
+        _galleryFolderByGidCache[gid] = candidate;
+        return candidate;
+      }
+    }
+    try {
+      final Directory dir = Directory(base);
+      if (dir.existsSync()) {
+        final String prefix = '$gid - ';
+        for (final FileSystemEntity entity in dir.listSync(followLinks: false)) {
+          if (entity is! Directory) {
+            continue;
+          }
+          final String name = p.basename(entity.path);
+          if (name.startsWith(prefix)) {
+            _galleryFolderByGidCache[gid] = name;
+            return name;
+          }
+        }
+      }
+    } catch (e) {
+      log.warning('Resolve mounted gallery folder by gid $gid failed: $e');
     }
     return null;
   }

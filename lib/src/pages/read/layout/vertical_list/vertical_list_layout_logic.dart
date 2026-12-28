@@ -143,7 +143,10 @@ class VerticalListLayoutLogic extends BaseLayoutLogic with ListLayoutLogicMixin 
     if ((image.width ?? 0) > 0 && (image.height ?? 0) > 0) {
       intrinsicSize = Size(image.width!, image.height!);
     } else if (image.path != null && image.path!.isNotEmpty) {
-      final String resolvedPath = resolveGalleryImageAbsolutePath(image.path!);
+      final String resolvedPath = resolveGalleryImageAbsolutePath(
+        image.path!,
+        gid: readPageState.readPageInfo.gid,
+      );
       intrinsicSize = await ReadImageProbe.sizeOfFile(resolvedPath);
     }
     if (intrinsicSize == null || isClosed || generation != _pageSizeProbeGeneration) {

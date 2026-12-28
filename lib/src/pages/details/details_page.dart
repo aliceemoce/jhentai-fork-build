@@ -276,6 +276,7 @@ class DetailsPage extends StatelessWidget with Scroll2TopPageMixin {
           onTap: () => toRoute(Routes.singleImagePage, arguments: cover),
           child: EHImage(
             galleryImage: cover,
+            galleryGid: state.galleryUrl.gid,
             containerHeight: UIConfig.detailsPageCoverHeight,
             containerWidth: UIConfig.detailsPageCoverWidth,
             borderRadius: BorderRadius.circular(UIConfig.detailsPageCoverBorderRadius),
@@ -1511,6 +1512,7 @@ class DetailsPage extends StatelessWidget with Scroll2TopPageMixin {
                                   builder: (_, constraints) => downloadedImage?.downloadStatus == DownloadStatus.downloaded
                                       ? EHImage(
                                           galleryImage: downloadedImage!,
+                                          galleryGid: state.galleryUrl.gid,
                                           containerHeight: constraints.maxHeight,
                                           containerWidth: constraints.maxWidth,
                                           borderRadius: BorderRadius.circular(8),

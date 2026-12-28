@@ -211,8 +211,9 @@ class _EHImageState extends State<EHImage> {
   Widget build(BuildContext context) {
     final String? storedPath = widget.galleryImage.path;
     final bool isCloudDirect = isGoogleDriveCloudPath(storedPath);
-    final String? resolvedMountedPath =
-        isCloudDirect ? googleDriveUploadService.resolveMountedPathForCloudPath(storedPath) : null;
+    final String? resolvedMountedPath = isCloudDirect
+        ? googleDriveUploadService.resolveMountedPathForCloudPath(storedPath, gid: widget.galleryGid)
+        : null;
     if (isCloudDirect && resolvedMountedPath != null) {
       widget.galleryImage.path = resolvedMountedPath;
     }

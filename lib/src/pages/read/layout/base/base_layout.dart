@@ -182,6 +182,7 @@ abstract class BaseLayout extends StatelessWidget {
       onSecondaryTapDown: (details) => logic.showOnlineImageContextMenu(index, context, position: details.globalPosition),
       child: EHImage(
         galleryImage: readPageState.images[index]!,
+        galleryGid: readPageState.readPageInfo.gid,
         containerWidth: logic.readPageState.imageContainerSizes[index]?.width ?? logic.getPlaceHolderSize(index).width,
         containerHeight: logic.readPageState.imageContainerSizes[index]?.height ?? logic.getPlaceHolderSize(index).height,
         clearMemoryCacheWhenDispose: true,
@@ -350,6 +351,7 @@ abstract class BaseLayout extends StatelessWidget {
       onSecondaryTapDown: (details) => logic.showLocalImageContextMenu(index, context, position: details.globalPosition),
       child: EHImage(
         galleryImage: readPageState.images[index]!,
+        galleryGid: readPageState.readPageInfo.gid,
         containerWidth: logic.readPageState.imageContainerSizes[index]?.width ?? logic.getPlaceHolderSize(index).width,
         containerHeight: logic.readPageState.imageContainerSizes[index]?.height ?? logic.getPlaceHolderSize(index).height,
         clearMemoryCacheWhenDispose: true,
