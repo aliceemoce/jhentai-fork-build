@@ -290,13 +290,21 @@ class MirrorBrowseRouter {
     if (path.startsWith('/s/')) {
       return body.contains('id="img"') || body.contains('id="i3"');
     }
+
+    /// 合法零结果列表页（如搜索 `character:"robin$" dockgirl` 无命中）仍是
+    /// E 站正常页面，镜像站会返回“什么也没有”/“No hits found”/“No unfiltered results”；
+    /// 不能把它当镜像故障，否则每日自动下载会报 `Mirror unavailable` 并反复重试。
+    final bool noResultsPage = body.contains('什么也没有') ||
+        lower.contains('no hits found') ||
+        lower.contains('no unfiltered results');
     if (path.startsWith('/tag/') || path.startsWith('/uploader/')) {
-      return body.contains('/g/') ||
+      return noResultsPage ||
+          body.contains('/g/') ||
           body.contains('class="itg"') ||
           body.contains('searchtext');
     }
     if (path == '/popular' || path == '/toplist.php') {
-      return body.contains('/g/') || body.contains('class="itg"');
+      return noResultsPage || body.contains('/g/') || body.contains('class="itg"');
     }
 
     /// 画廊种子页（`/gallerytorrents.php?gid=...&t=...`）：有大有小，但无论
@@ -305,7 +313,8 @@ class MirrorBrowseRouter {
       return body.contains('id="torrentinfo"');
     }
     // 首页 / 搜索列表
-    return body.contains('searchtext') ||
+    return noResultsPage ||
+        body.contains('searchtext') ||
         body.contains('class="itg"') ||
         RegExp(r'Found(?: about)? [\d,]+ results').hasMatch(body) ||
         body.contains('/g/');

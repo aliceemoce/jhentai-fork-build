@@ -47,6 +47,40 @@ void main() {
       expect(MirrorBrowseRouter.looksLikeValidPage(body, listPageUri), isTrue);
     });
 
+    test('搜索零结果的“什么也没有”/No hits found 页面算有效页而不是镜像故障', () {
+      final Uri searchUri =
+          Uri.parse('https://exhentai.org/?f_search=character%3A%22robin%24%22+dockgirl');
+      final String zhEmpty = '<!DOCTYPE html><html lang="zh-hans"><head>$cfBeacon</head><body>'
+          '<div id="searchbox"></div>'
+          '<div style="position:relative; z-index:2"><p style="text-align:center; font-style:italic; '
+          'margin-bottom:10px">什么也没有</p></div></body></html>';
+      final String enEmpty = '<!DOCTYPE html><html><head>$cfBeacon</head><body>'
+          '<div id="searchbox"></div>'
+          '<p>No unfiltered results in this page.</p></body></html>';
+      expect(MirrorBrowseRouter.looksLikeValidPage(zhEmpty, listPageUri), isTrue);
+      expect(MirrorBrowseRouter.looksLikeValidPage(zhEmpty, searchUri), isTrue);
+      expect(MirrorBrowseRouter.looksLikeValidPage(enEmpty, searchUri), isTrue);
+    });
+
+    test('详情页/图页不会仅凭零结果字样被误判为有效页', () {
+      final String emptyText = '<!DOCTYPE html><html><head>$cfBeacon</head><body>'
+          '<p>什么也没有</p>${'x' * 4200}</body></html>';
+      expect(
+        MirrorBrowseRouter.looksLikeValidPage(
+          emptyText,
+          Uri.parse('https://exhentai.org/g/1/abc/'),
+        ),
+        isFalse,
+      );
+      expect(
+        MirrorBrowseRouter.looksLikeValidPage(
+          emptyText,
+          Uri.parse('https://exhentai.org/s/abc/1-1'),
+        ),
+        isFalse,
+      );
+    });
+
     test('Spa 外壳与 Sad Panda 仍然判无效', () {
       final String spaShell = '<!DOCTYPE html><html><head>'
           '<script type="module" src="/_app/immutable/entry/start.js"></script></head>'
