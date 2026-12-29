@@ -1,0 +1,220 @@
+import 'dart:io';
+
+import 'package:get/get.dart';
+import 'package:jhentai/src/extension/list_extension.dart';
+import 'package:jhentai/src/service/gallery_download_service.dart';
+import 'package:jhentai/src/utils/file_util.dart';
+import 'package:path/path.dart';
+
+import '../model/gallery_image.dart';
+import '../pages/download/grid/mixin/grid_download_page_service_mixin.dart';
+import '../setting/download_setting.dart';
+import 'jh_service.dart';
+import 'path_service.dart';
+import 'log.dart';
+import '../widget/loading_state_indicator.dart';
+import 'archive_download_service.dart';
+
+/// Load galleries in download directory but is not downloaded by JHenTai
+LocalGalleryService localGalleryService = LocalGalleryService();
+
+class LocalGalleryService extends GetxController with GridBasePageServiceMixin, JHLifeCircleBeanErrorCatch implements JHLifeCircleBean {
+  static const String rootPath = '';
+
+  LoadingState loadingState = LoadingState.idle;
+
+  List<LocalGallery> allGalleries = [];
+  Map<String, List<LocalGallery>> path2GalleryDir = {};
+  Map<String, List<String>> path2SubDir = {};
+
+  Map<int, LocalGallery> gid2EHViewerGallery = {};
+
+  List<String> get rootDirectories => path2SubDir[rootPath] ?? [];
+
+  @override
+  Future<void> doInitBean() async {
+    Get.put(this, permanent: true);
+
+    await refreshLocalGalleries();
+  }
+
+  @override
+  Future<void> doAfterBeanReady() async {}
+
+  Future<void> refreshLocalGalleries() {
+    if (loadingState == LoadingState.loading) {
+      return Future.value();
+    }
+    loadingState = LoadingState.loading;
+
+    int preCount = allGalleries.length;
+
+    allGalleries.clear();
+    path2GalleryDir.clear();
+    path2SubDir.clear();
+    update([galleryCountChangedId]);
+
+    DateTime start = DateTime.now();
+    return _loadGalleriesFromDisk().whenComplete(() {
+      log.info(
+        'Refresh local galleries, preCount:$preCount, newCount: ${allGalleries.length}, timeCost: ${DateTime.now().difference(start).inMilliseconds}ms',
+      );
+      loadingState = LoadingState.success;
+      update([galleryCountChangedId]);
+    });
+  }
+
+  List<GalleryImage> getGalleryImages(LocalGallery gallery) {
+    List<File> imageFiles = Directory(gallery.path).listSync().whereType<File>().where((image) => FileUtil.isImageExtension(image.path)).toList()
+      ..sort(FileUtil.naturalCompareFile);
+
+    return imageFiles
+        .map(
+          (file) => GalleryImage(
+            url: '',
+            // Local galleries may live outside getVisibleDir (extra scan path / other drive).
+            // Keep absolute path so EHImage does not re-join under visible dir and break.
+            path: file.path,
+            downloadStatus: DownloadStatus.downloaded,
+          ),
+        )
+        .toList();
+  }
+
+  void deleteGallery(LocalGallery gallery, String parentPath) {
+    log.info('Delete local gallery: ${gallery.title}');
+
+    Directory dir = Directory(gallery.path);
+
+    List<File> allFiles = dir.listSync().whereType<File>().toList();
+    List<File> imageFiles = dir.listSync().whereType<File>().where((image) => FileUtil.isImageExtension(image.path)).toList();
+    if (allFiles.length == imageFiles.length) {
+      dir.delete(recursive: true).catchError((e) {
+        log.error('Delete local gallery error!', e);
+        log.uploadError(e);
+      });
+    } else {
+      for (File file in imageFiles) {
+        file.delete().catchError((e) {
+          log.error('Delete local gallery error!', e);
+          log.uploadError(e);
+        });
+      }
+    }
+
+    allGalleries.removeWhere((g) => g.title == gallery.title);
+    path2GalleryDir[parentPath]?.removeWhere((g) => g.title == gallery.title);
+
+    update([galleryCountChangedId]);
+  }
+
+  Future<void> _loadGalleriesFromDisk() {
+    List<Future> futures = downloadSetting.extraGalleryScanPath.map((path) => _parseDirectory(Directory(path), true)).toList();
+
+    return Future.wait(futures).onError((error, stackTrace) {
+      log.error('_loadGalleriesFromDisk failed, path: ${downloadSetting.extraGalleryScanPath}', error, stackTrace);
+      return [];
+    }).whenComplete(() {
+      allGalleries.sort((a, b) => FileUtil.naturalCompare(a.title, b.title));
+      for (List<LocalGallery> dirs in path2GalleryDir.values) {
+        dirs.sort((a, b) => FileUtil.naturalCompare(a.title, b.title));
+      }
+    });
+  }
+
+  Future<LocalGalleryParseResult> _parseDirectory(Directory directory, bool isRootDir) async {
+    LocalGalleryParseResult result = LocalGalleryParseResult();
+
+    try {
+      if (!await directory.exists()) {
+        return result;
+      }
+
+      /// skip if it is JHenTai gallery directory -> metadata file exists
+      if (await File(join(directory.path, GalleryDownloadService.metadataFileName)).exists()) {
+        return result;
+      }
+if (await File(join(directory.path, ArchiveDownloadService.metadataFileName)).exists()) {
+        return result;
+      }
+    } catch (e, stack) {
+      log.error('_parseDirectory check failed, path: ${directory.path}', e, stack);
+      return result;
+    }
+
+    List<Future<void>> subFutures = [];
+    List<File> images = [];
+    String parentPath = isRootDir ? rootPath : directory.parent.path;
+
+    try {
+      await for (FileSystemEntity entity in directory.list()) {
+        if (entity is File && FileUtil.isImageExtension(entity.path) && result.isLegalGalleryDir == false) {
+          result.isLegalGalleryDir = true;
+          images.add(entity);
+        } else if (entity is Directory) {
+          subFutures.add(
+            _parseDirectory(entity, false).then((subResult) {
+              if (subResult.isLegalGalleryDir || subResult.isLegalNestedGalleryDir) {
+                result.isLegalNestedGalleryDir = true;
+                (path2SubDir[parentPath] ??= []).addIfNotExists(directory.path);
+                path2SubDir[parentPath]!.sort((a, b) => FileUtil.naturalCompare(basenameWithoutExtension(a), basenameWithoutExtension(b)));
+              }
+            }),
+          );
+        }
+      }
+    } catch (e, stack) {
+      log.error('_parseDirectory list failed, path: ${directory.path}', e, stack);
+    }
+
+    if (result.isLegalGalleryDir) {
+      images.sort(FileUtil.naturalCompareFile);
+      _initGalleryInfoInMemory(directory, images[0], parentPath);
+    }
+
+    if (subFutures.isNotEmpty) {
+      try {
+        await Future.wait(subFutures);
+      } catch (e, stack) {
+        log.error('_parseDirectory subFutures failed, path: ${directory.path}', e, stack);
+      }
+    }
+
+    return result;
+  }
+
+  void _initGalleryInfoInMemory(Directory galleryDir, File coverImage, String parentPath) {
+    if (!coverImage.existsSync()) {
+      return;
+    }
+
+    LocalGallery gallery = LocalGallery(
+      title: basename(galleryDir.path),
+      path: galleryDir.path,
+      cover: GalleryImage(
+        url: '',
+        path: coverImage.path,
+        downloadStatus: DownloadStatus.downloaded,
+      ),
+    );
+
+    allGalleries.add(gallery);
+    (path2GalleryDir[parentPath] ??= []).add(gallery);
+  }
+}
+
+class LocalGallery {
+  String title;
+  String path;
+  GalleryImage cover;
+
+  LocalGallery({required this.title, required this.path, required this.cover});
+}
+
+class LocalGalleryParseResult {
+  /// has images
+  bool isLegalGalleryDir = false;
+
+  /// has subDirectory that has images
+  bool isLegalNestedGalleryDir = false;
+}

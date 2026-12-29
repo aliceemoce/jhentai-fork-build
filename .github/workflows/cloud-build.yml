@@ -1,0 +1,182 @@
+name: cloud-build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'fork-*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/share/swift /opt/hostedtoolcache/CodeQL /usr/local/lib/android/sdk/emulator /usr/local/lib/android/sdk/system-images
+          sudo apt-get clean
+          df -h /
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter 3.47.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Gate 1 flutter analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib test
+
+      - name: Ephemeral CI keystore
+        shell: bash
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/ci.keystore" \
+            -storepass ciOnlyPass -keypass ciOnlyPass \
+            -alias ci -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=CI Build Only"
+          cat > android/key.properties <<EOF
+          storePassword=ciOnlyPass
+          keyPassword=ciOnlyPass
+          keyAlias=ci
+          storeFile=$RUNNER_TEMP/ci.keystore
+          EOF
+
+      - name: Gate 3 flutter build apk --release
+        run: flutter build apk --release
+
+      - name: Upload apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jhentai-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 3
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter 3.47.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Gate 2 flutter test
+        run: flutter test
+
+      - name: Gate 4 flutter build windows
+        run: flutter build windows --release --no-tree-shake-icons
+
+      - name: Upload windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jhentai-windows-release
+          path: build/windows/x64/runner/Release/**
+          retention-days: 3
+          if-no-files-found: error
+
+  # F121：自更新更新源——把 Windows 产物打成 zip 并连同 latest.json 发成 GitHub Release 资产
+  # （JHenTai-fork-<version>-windows.zip + latest.json，含 version/build/sha256/url/notes）。
+  release:
+    needs:
+      - windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download windows release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: jhentai-windows-release
+          path: dist/JHenTai-fork-windows
+
+      - name: Package zip and latest.json
+        id: pkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -E '^version:' pubspec.yaml | head -1 | awk '{print $2}' | tr -d '\r')
+          BUILD=${VERSION##*+}
+          NAME="JHenTai-fork-${VERSION}-windows"
+          mv dist/JHenTai-fork-windows "dist/${NAME}"
+          (cd "dist/${NAME}" && zip -qr "../${NAME}.zip" .)
+          SHA=$(sha256sum "dist/${NAME}.zip" | awk '{print $1}')
+          export VERSION BUILD SHA NAME
+          python3 - <<'PY'
+          import json, os
+          version = os.environ['VERSION']
+          name = os.environ['NAME']
+          url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/v{version}/{name}.zip"
+          notes = ''
+          try:
+              with open('CHANGELOG.md', encoding='utf-8') as f:
+                  for line in f:
+                      if line.startswith('## '):
+                          notes = line[3:].strip()
+                          break
+          except OSError:
+              notes = f'JHenTai fork {version}'
+          data = {
+              'version': version,
+              'build': int(os.environ['BUILD']),
+              'sha256': os.environ['SHA'],
+              'url': url,
+              'notes': notes,
+          }
+          with open('dist/latest.json', 'w', encoding='utf-8') as f:
+              json.dump(data, f, ensure_ascii=False)
+          print(json.dumps(data, ensure_ascii=False))
+          PY
+          cat dist/latest.json
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.pkg.outputs.version }}
+          NAME: ${{ steps.pkg.outputs.name }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "JHenTai fork ${VERSION}" --notes "Automated build ${VERSION}"
+          fi
+          gh release upload "$TAG" "dist/${NAME}.zip" dist/latest.json --clobber
