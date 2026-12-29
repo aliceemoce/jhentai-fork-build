@@ -488,7 +488,13 @@ void main() {
         ),
         isNull,
       );
-      expect(googleDriveUploadService.resolveMountedPathForLegacyLocalPath(r'C:\local_gallery\a\0.jpg'), isNull);
+      expect(
+        googleDriveUploadService.resolveMountedPathForLegacyLocalPath(
+          r'C:\local_gallery\a\0.jpg',
+          downloadRootPath: r'D:\JHData\download',
+        ),
+        isNull,
+      );
       expect(googleDriveUploadService.resolveMountedPathForLegacyLocalPath('download\\'), isNull);
     });
   });
