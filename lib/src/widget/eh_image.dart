@@ -4,8 +4,6 @@ import 'dart:typed_data';
 import 'package:animate_do/animate_do.dart';
 import 'package:extended_image/extended_image.dart';
 
-// ignore: implementation_imports
-import 'package:extended_image_library/src/network/network_image_io.dart' as network_image_io;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -327,19 +325,18 @@ class _EHImageState extends State<EHImage> {
   Widget buildNetworkImage(BuildContext context) {
     final String rawUrl = _replaceEXUrl(widget.galleryImage.url);
     final bool useReadCache = widget.enableReadDiskCache;
-    // F127: 阅读页不再只押注镜像单点代理。候选列表把原始直链放第一位，
-    // 镜像代理作为失败回退；旧的已改写代理 URL 也会先反解回原始直链。
-    final List<String> readCandidates = useReadCache
-        ? mirrorDownloadService.imageDownloadCandidateUrls(
-            widget.galleryGid ?? 0,
-            rawUrl,
-            allowProxy:
-                mirrorDownloadSetting.enableMirrorBrowse.isTrue || mirrorDownloadSetting.enableMirrorDownload.isTrue,
-          )
-        : const <String>[];
-    final String url = useReadCache && readCandidates.isNotEmpty ? readCandidates.first : _rewriteMirrorImageUrl(rawUrl);
+    // F128: 所有在线图片（阅读大图、详情页封面/缩略图、列表封面）统一走候选列表：
+    // 原始直链优先，镜像图片代理作为失败回退；旧的已改写代理 URL 会先反解回直链。
+    final List<String> networkCandidates = mirrorDownloadService.imageDownloadCandidateUrls(
+      widget.galleryGid ?? 0,
+      rawUrl,
+      allowProxy:
+          mirrorDownloadSetting.enableMirrorBrowse.isTrue || mirrorDownloadSetting.enableMirrorDownload.isTrue,
+    );
+    final List<String> candidateUrls =
+        networkCandidates.isEmpty ? <String>[rawUrl] : networkCandidates;
+    final String url = candidateUrls.first;
     final bool useGate = widget.animateOnlyWhenVisible && !widget.disableAnimation;
-    final Map<String, String>? headers = _networkImageHeaders(url);
 
     final ImageProvider provider;
     if (useReadCache) {
@@ -352,16 +349,23 @@ class _EHImageState extends State<EHImage> {
         loader: (StreamController<ImageChunkEvent>? chunkEvents) => _loadReadCacheBytes(
           cacheKey: cacheKey,
           url: url,
-          candidateUrls: readCandidates,
+          candidateUrls: candidateUrls,
           chunkEvents: chunkEvents,
         ),
       );
     } else {
-      provider = useGate
-          ? _GateExtendedNetworkImageProvider(url,
-              cache: true, printError: kDebugMode, headers: headers, gate: _gate)
-          : ExtendedNetworkImageProvider(url,
-              cache: true, printError: kDebugMode, headers: headers);
+      /// 展示图不落 10GB 阅读缓存，但同样需要候选回退，避免单个镜像代理失败就裂图。
+      final String cacheKey = 'display:${widget.galleryGid ?? 0}:$rawUrl|${candidateUrls.join('|')}';
+      provider = _ReadCacheImageProvider(
+        debugUrl: url,
+        cacheKey: cacheKey,
+        gate: useGate ? _gate : null,
+        printError: kDebugMode,
+        loader: (StreamController<ImageChunkEvent>? chunkEvents) => _loadDisplayImageBytes(
+          candidateUrls: candidateUrls,
+          chunkEvents: chunkEvents,
+        ),
+      );
     }
 
     return ExtendedImage(
@@ -506,6 +510,31 @@ class _EHImageState extends State<EHImage> {
       },
       filterQuality: FilterQuality.medium,
     );
+  }
+
+  Future<Uint8List?> _loadDisplayImageBytes({
+    required List<String> candidateUrls,
+    StreamController<ImageChunkEvent>? chunkEvents,
+  }) async {
+    for (int i = 0; i < candidateUrls.length; i++) {
+      final String candidate = candidateUrls[i];
+      final Uri? uri = Uri.tryParse(candidate);
+      if (uri == null) {
+        continue;
+      }
+      final Uint8List? bytes = await _fetchImageBytes(
+        uri,
+        _networkImageHeaders(candidate),
+        chunkEvents,
+      );
+      if (bytes != null && bytes.isNotEmpty) {
+        if (i > 0) {
+          log.info('Display image succeeded via fallback candidate ${i + 1}/${candidateUrls.length}, url=$candidate');
+        }
+        return bytes;
+      }
+    }
+    return null;
   }
 
   Future<Uint8List?> _loadReadCacheBytes({
@@ -754,20 +783,6 @@ class _EHImageState extends State<EHImage> {
     return newUri.toString();
   }
 
-  /// 镜像浏览模式下，详情页封面、历史记录封面等仍可能带原站图片域名
-  /// （`ehgt.org` / `*.exhentai.org` / `*.hath.network`），桌面直连会被阻断，
-  /// 再落到失效代理就整页裂图。统一改写到已启用镜像里**放行该目标域**的图片反代。
-  ///
-  /// 选择逻辑全在 [MirrorDownloadService.resolveDisplayImageUrl]：
-  /// 反代的白名单各不相同（`proxy.moonchan.xyz` 拒绝 `*.hath.network`），
-  /// 这里不再固定偏好某一个代理域。
-  String _rewriteMirrorImageUrl(String url) {
-    return mirrorDownloadService.resolveDisplayImageUrl(
-      url,
-      gid: widget.galleryGid,
-    );
-  }
-
   /// EX 专属画廊的缩略图来自 `s.exhentai.org`（反代 URL 的 `proxy_host` 也是
   /// `s.exhentai.org`），ExHentai 要求登录 Cookie，不带会 403，表现为列表与
   /// 详情页所有 EX 缩略图裂图。只有月岛反代入口或原站 exhentai.org 才附带，
@@ -982,19 +997,6 @@ class _PausableCodec implements ui.Codec {
 class _GateExtendedFileImageProvider extends ExtendedFileImageProvider {
   // ignore: prefer_const_constructors_in_immutables
   _GateExtendedFileImageProvider(super.file, this.gate);
-
-  final EHImageAnimationGate gate;
-
-  @override
-  Future<ui.Codec> instantiateImageCodec(Uint8List data, ImageDecoderCallback decode) async {
-    final ui.Codec codec = await super.instantiateImageCodec(data, decode);
-    return codec.frameCount > 1 ? _PausableCodec(codec, gate) : codec;
-  }
-}
-
-class _GateExtendedNetworkImageProvider extends network_image_io.ExtendedNetworkImageProvider {
-  _GateExtendedNetworkImageProvider(super.url,
-      {super.cache, super.printError, super.headers, required this.gate});
 
   final EHImageAnimationGate gate;
 

@@ -631,26 +631,12 @@ class ReadPageLogic extends GetxController with WidgetsBindingObserver, GalleryI
       return;
     }
 
-    /// 镜像浏览模式下，图页给的仍是 `*.hath.network` 直链；阅读页的图片组件
-    /// （[EHImage] → ExtendedNetworkImageProvider）不走 `EHRequest`，拿到的直链等于回到
-    /// 原站级出口，节点被 ban 时就是无限转圈。与下载链路口径一致：在**解析阶段**就把地址
-    /// 改写成镜像自己的图片代理（`proxy.<镜像域>/…?proxy_host=…`），后续显示与下载同源。
+    /// F128：阅读页解析结果保留原始图片直链，不再在解析阶段改写成单点镜像代理。
+    /// [EHImage] 会按「原始直链优先、镜像代理回退」逐个尝试并落盘缓存，
+    /// 镜像失败时仍可读原站图片，避免整页无限转圈。
     final int? gid = state.readPageInfo.gid;
     if (mirrorDownloadSetting.enableMirrorBrowse.isTrue && gid != null) {
-      final String rawUrl = image.url;
-      try {
-        image.url = mirrorDownloadService.rewriteToMirrorImageUrlForReading(gid, rawUrl);
-      } catch (e, s) {
-        /// 改写失败绝不能把这一页卡死在「解析URL中」：解析本身已经成功，
-        /// 退回原始直链让图片组件自己去试，同时留下可查证据。
-        image.url = rawUrl;
-        log.error('Rewrite read image url to mirror failed, fallback to raw url', e, s);
-      }
-      if (image.url != rawUrl) {
-        log.info('Read image url rewritten to mirror proxy, page=${index + 1}, url=${image.url}');
-      } else {
-        log.info('Read image url kept as is, page=${index + 1}, url=${rawUrl}');
-      }
+      log.info('Read image url kept as raw, page=${index + 1}, url=${image.url}');
     }
 
     state.images[index] = image;

@@ -3108,6 +3108,7 @@ class GalleryDownloadService extends GetxController
               galleryUrl: gallery.galleryUrl,
               thumbnailsPageIndex: requestPageIndex,
               cancelToken: galleryDownloadInfo.cancelToken,
+              bypassMirror: true,
               parser: EHSpiderParser.detailPage2RangeAndThumbnails,
             );
           },
@@ -3271,6 +3272,7 @@ class GalleryDownloadService extends GetxController
               reloadKey: reloadKey,
               cancelToken: galleryDownloadInfo.cancelToken,
               useCacheIfAvailable: !reParse,
+              bypassMirror: true,
               parser: downloadOriginal
                   ? EHSpiderParser.imagePage2OriginalGalleryImage
                   : EHSpiderParser.imagePage2GalleryImage,
@@ -3323,11 +3325,9 @@ class GalleryDownloadService extends GetxController
         return _retryImageAfterFailure(gallery, serialNo, 'parse image url: ${e.message.tr}');
       }
 
-      /// 镜像模式下，图页给出的 H@H 直链本地不可达，就在解析结果落地的这一刻换成
-      /// 镜像自带的可直连地址再写进任务；下载阶段因此与上游完全一致，只有一次
-      /// `ehRequest.download(url, path)`，没有额外的镜像分支或换节点重试。
-      image.url = mirrorDownloadService.rewriteToMirrorImageUrl(gallery.gid, image.url);
-
+      /// F128：落库保留图页解析出的原始图片地址，不再把单点镜像代理写死进 DB。
+      /// 下载阶段由 [_downloadBytesWithMirrorFallback] / [_downloadToFileWithMirrorFallback]
+      /// 生成「原始直链优先、镜像代理回退」的候选列表；旧库里的代理 URL 也会先反解。
       image.path = _computeImageDownloadRelativePath(gallery.title, gallery.gid, image.url, serialNo);
       image.downloadStatus = DownloadStatus.downloading;
 

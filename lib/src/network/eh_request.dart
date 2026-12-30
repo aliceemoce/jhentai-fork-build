@@ -999,6 +999,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     required String galleryUrl,
     int thumbnailsPageIndex = 0,
     bool useCacheIfAvailable = true,
+    bool bypassMirror = false,
     CancelToken? cancelToken,
     required HtmlParser<T> parser,
   }) async {
@@ -1017,6 +1018,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
         'hc': preferenceSetting.showAllComments.isTrue ? 1 : 0,
       },
       cancelToken: cancelToken,
+      bypassMirror: bypassMirror,
       options: baseOptions.copyWith(extra: extra),
     );
     return _parseResponse(response, parser);
@@ -1178,6 +1180,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     String? reloadKey,
     CancelToken? cancelToken,
     bool useCacheIfAvailable = true,
+    bool bypassMirror = false,
     required HtmlParser<T> parser,
   }) async {
     Response response = await _getWithErrorHandler(
@@ -1186,6 +1189,7 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
         if (reloadKey != null) 'nl': reloadKey,
       },
       cancelToken: cancelToken,
+      bypassMirror: bypassMirror,
       options: useCacheIfAvailable ? CacheOptions.cacheOptionsIgnoreParams.toOptions() : CacheOptions.noCacheOptionsIgnoreParams.toOptions(),
     );
     return _parseResponse(response, parser);
@@ -1561,15 +1565,8 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
       if (bytes != null) {
         return bytes;
       }
-      final bool mirrorOnly = mirrorDownloadSetting.fallbackToOriginOnFailure.isFalse &&
-          mirrorDownloadSetting.enabledMirrors.isNotEmpty;
-      if (mirrorOnly) {
-        throw EHSiteException(
-          type: EHSiteExceptionType.ehServerError,
-          message: 'Mirror torrent unavailable: all enabled mirrors failed for ${originUri.path}',
-          shouldPauseAllDownloadTasks: false,
-        );
-      }
+      /// F128：镜像不可用时回退源站下载种子，不能把镜像变成唯一入口。
+      log.info('mirrorTorrent failed for ${originUri.path}, fallback to origin');
     }
     return downloadBytes(url: url, receiveTimeout: receiveTimeout);
   }
@@ -1872,41 +1869,24 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     Options? options,
     CancelToken? cancelToken,
     ProgressCallback? onReceiveProgress,
+    bool bypassMirror = false,
   }) async {
-    final Response? mirrorResponse = await _tryMirrorBrowse(
-      url,
-      queryParameters: queryParameters,
-      options: options,
-      cancelToken: cancelToken,
-      onReceiveProgress: onReceiveProgress,
-    );
+    final Response? mirrorResponse = bypassMirror
+        ? null
+        : await _tryMirrorBrowse(
+            url,
+            queryParameters: queryParameters,
+            options: options,
+            cancelToken: cancelToken,
+            onReceiveProgress: onReceiveProgress,
+          );
     if (mirrorResponse != null) {
       return mirrorResponse;
     }
 
-    /// 镜像浏览开启、且关闭了原站回退时，浏览链路绝不允许把请求漏给 exhentai.org：
-    /// 原站请求会拉起代理池换节点、消耗 E 站出口 IP 并产生 ban 日志，而这正是镜像要规避的。
-    /// 此时直接报「镜像暂不可用」，等冷却结束自动恢复，而不是静默走 IP 链。
-    final Uri? parsedUrl = Uri.tryParse(url);
-    /// 不再要求 `site == 'EX'`：镜像开启后公共浏览请求一律不许落回原站。
-    /// 之前带这个条件时，站点选成 `E` 的机器上 mirrorOnly 恒为 false，镜像偶发失败
-    /// 就会把请求漏给原站、经代理池换节点并吃 IP ban——镜像模式下不该出现这种流量。
-    final bool mirrorOnly = mirrorDownloadSetting.enableMirrorBrowse.isTrue &&
-        mirrorDownloadSetting.fallbackToOriginOnFailure.isFalse &&
-        mirrorDownloadSetting.enabledMirrors.isNotEmpty &&
-        parsedUrl != null &&
-        (MirrorBrowseRouter.isBrowseableOriginPath(parsedUrl) ||
-            mirrorDownloadSetting.enabledMirrors.any(
-              (MirrorSiteConfig m) => Uri.tryParse(m.baseUrl)?.host == parsedUrl.host,
-            ));
-    if (mirrorOnly) {
-      throw EHSiteException(
-        type: EHSiteExceptionType.ehServerError,
-        message: 'Mirror unavailable: all enabled mirrors failed for ${parsedUrl.path.isEmpty ? '/' : parsedUrl.path}',
-        shouldPauseAllDownloadTasks: false,
-      );
-    }
-
+    /// F128：镜像失败（或全部冷却）必须回退原站，不再因为
+    /// `fallbackToOriginOnFailure=false` 直接抛 `Mirror unavailable` 阻断
+    /// 浏览/下载/阅读。镜像只是加速层，源站始终是兜底。
     Response response;
 
     try {

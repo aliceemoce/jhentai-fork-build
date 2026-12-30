@@ -830,17 +830,13 @@ class MirrorDownloadService {
     if (lastFailure != null) {
       lastError.value = lastFailure;
     }
-    if (mirrorDownloadSetting.fallbackToOriginOnFailure.isTrue) {
-      mirrorFallbacks.value++;
-      log.download(
-          'All mirrors failed for detail gid=$gid ($lastFailure), fallback to origin');
-      return null;
-    }
-    throw EHSiteException(
-      type: EHSiteExceptionType.blankBody,
-      message: mirrorFailureMessage(lastFailure, sawNonConnectFailure),
-      shouldPauseAllDownloadTasks: false,
-    );
+    /// F128：镜像只是加速/绕行通道，绝不能替代源站成为单点。
+    /// 任何镜像失败（含全部冷却）都交还调用方走源站，不再因
+    /// `fallbackToOriginOnFailure=false` 抛异常把整本下载锁死。
+    mirrorFallbacks.value++;
+    log.download(
+        'All mirrors failed for detail gid=$gid (${mirrorFailureMessage(lastFailure, sawNonConnectFailure)}), fallback to origin');
+    return null;
   }
 
   Future<GalleryImage?> tryFetchImagePage({
@@ -983,17 +979,11 @@ class MirrorDownloadService {
     if (lastFailure != null) {
       lastError.value = lastFailure;
     }
-    if (mirrorDownloadSetting.fallbackToOriginOnFailure.isTrue) {
-      mirrorFallbacks.value++;
-      log.download(
-          'All mirrors failed for imagePage gid=$gid ($lastFailure), fallback to origin');
-      return null;
-    }
-    throw EHSiteException(
-      type: EHSiteExceptionType.blankBody,
-      message: mirrorFailureMessage(lastFailure, sawNonConnectFailure),
-      shouldPauseAllDownloadTasks: false,
-    );
+    /// F128：镜像图页失败必须回退源站图页，不能用异常阻断下载/阅读。
+    mirrorFallbacks.value++;
+    log.download(
+        'All mirrors failed for imagePage gid=$gid (${mirrorFailureMessage(lastFailure, sawNonConnectFailure)}), fallback to origin');
+    return null;
   }
 
   /// 记录「这本画廊的页面是哪个镜像给的」，阅读链路据此挑同一个镜像的图片代理。

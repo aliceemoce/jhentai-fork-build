@@ -264,8 +264,12 @@ class SuperResolutionService extends GetxController with JHLifeCircleBeanErrorCa
     }
 
     Directory directory = Directory(dirPath);
-    if (directory.existsSync()) {
-      Directory(dirPath).deleteSync(recursive: true);
+    try {
+      if (await directory.exists().timeout(const Duration(seconds: 20))) {
+        await directory.delete(recursive: true).timeout(const Duration(minutes: 2));
+      }
+    } catch (e) {
+      log.warning('Delete super resolution dir failed/skipped: $dirPath ($e)');
     }
 
     updateSafely(['$superResolutionId::$gid']);

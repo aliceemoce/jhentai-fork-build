@@ -91,6 +91,15 @@ void main() {
         <String>[hosted],
       );
     });
+
+    test('展示图 gid=0 同样原始直链优先并提供镜像回退', () {
+      const String proxied =
+          'https://proxy.4545810.xyz/t/abc.webp?proxy_host=ehgt.org&proxy_scheme=https';
+      final List<String> candidates =
+          mirrorDownloadService.imageDownloadCandidateUrls(0, proxied);
+      expect(candidates.first, 'https://ehgt.org/t/abc.webp');
+      expect(candidates, contains(proxied));
+    });
   });
 
   group('isOrphanDownloadSlot', () {
