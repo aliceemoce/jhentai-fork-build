@@ -1205,7 +1205,7 @@ class MirrorDownloadService {
 
   /// F127：图片下载/阅读候选地址。原始直链优先，随后是放行该目标域的
   /// 已启用镜像图片代理，最后保留库中旧代理地址兜底；去重且保持顺序。
-  static List<String> imageDownloadCandidateUrls(
+  List<String> imageDownloadCandidateUrls(
     int gid,
     String imageUrl, {
     bool allowProxy = true,
