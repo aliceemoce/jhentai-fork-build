@@ -39,6 +39,51 @@ void main() {
       expect(isLanguageTagKeysExcludedByAccountFilter(<String>['swedish'], _excludeAllLanguagesMasks), isTrue);
     });
 
+    test('excludes galleries carrying multiple language tags when any language is excluded', () {
+      expect(
+        isLanguageTagKeysExcludedByAccountFilter(<String>['japanese', 'chinese'], _excludeAllLanguagesMasks),
+        isTrue,
+      );
+      expect(
+        isLanguageTagKeysExcludedByAccountFilter(<String>['japanese', 'chinese', 'translated'], _excludeAllLanguagesMasks),
+        isTrue,
+      );
+      expect(
+        isLanguageTagKeysExcludedByAccountFilter(
+            <String>['chinese', 'english', 'japanese', 'translated'], _excludeAllLanguagesMasks),
+        isTrue,
+      );
+      expect(
+        isLanguageTagKeysExcludedByAccountFilter(<String>['japanese', 'translated', 'rewrite'], _excludeAllLanguagesMasks),
+        isTrue,
+      );
+      expect(
+        isLanguageTagKeysExcludedByAccountFilter(<String>['japanese', 'english'], <int>{1}),
+        isTrue,
+      );
+      expect(
+        isLanguageTagKeysExcludedByAccountFilter(<String>['japanese'], _excludeAllLanguagesMasks),
+        isFalse,
+      );
+    });
+
+    test('translated/rewrite excludes when either matching mask is checked', () {
+      const Set<int> japaneseTranslatedOnly = <int>{1024};
+      expect(
+        isLanguageTagKeysExcludedByAccountFilter(<String>['japanese', 'translated', 'rewrite'], japaneseTranslatedOnly),
+        isTrue,
+      );
+      const Set<int> japaneseRewriteOnly = <int>{2048};
+      expect(
+        isLanguageTagKeysExcludedByAccountFilter(<String>['japanese', 'translated', 'rewrite'], japaneseRewriteOnly),
+        isTrue,
+      );
+      expect(
+        isLanguageTagKeysExcludedByAccountFilter(<String>['japanese', 'translated'], japaneseRewriteOnly),
+        isFalse,
+      );
+    });
+
     test('honors individual language/translated/rewrite masks', () {
       const Set<int> chineseOriginalOnly = <int>{10};
       expect(isLanguageTagKeysExcludedByAccountFilter(<String>['chinese'], chineseOriginalOnly), isTrue);

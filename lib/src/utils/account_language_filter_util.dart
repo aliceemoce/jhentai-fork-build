@@ -33,6 +33,9 @@ const Map<String, int> ehExcludedLanguageBaseCodes = <String, int>{
 };
 
 /// 按账号 Excluded Languages 掩码判断一组 language 标签 key 是否命中过滤。
+/// 画廊可能同时带多个语言标签（如 `japanese` + `chinese`，或
+/// `chinese` + `english` + `japanese` + `translated`）：只要任一语言组合命中
+/// 已排除档位就过滤；`translated`/`rewrite` 与所有基础语言标签分别组合判断。
 bool isLanguageTagKeysExcludedByAccountFilter(Iterable<String> languageTagKeys, Set<int> excludedMasks) {
   if (excludedMasks.isEmpty) {
     return false;
@@ -40,7 +43,7 @@ bool isLanguageTagKeysExcludedByAccountFilter(Iterable<String> languageTagKeys, 
 
   bool translated = false;
   bool rewrite = false;
-  String? baseKey;
+  final Set<int> baseCodes = <int>{};
   for (final String rawKey in languageTagKeys) {
     final String key = rawKey.trim().toLowerCase();
     if (key.isEmpty) {
@@ -54,27 +57,28 @@ bool isLanguageTagKeysExcludedByAccountFilter(Iterable<String> languageTagKeys, 
       rewrite = true;
       continue;
     }
-    baseKey ??= key;
+    baseCodes.add(ehExcludedLanguageBaseCodes[key] ?? ehLanguageOtherCode);
   }
 
-  /// 没有语言标签的 E 站画廊按日语原版处理，不可被排除。
-  final int baseCode = baseKey == null ? 0 : (ehExcludedLanguageBaseCodes[baseKey] ?? ehLanguageOtherCode);
-
-  if (translated && rewrite) {
-    if (excludedMasks.contains(baseCode + ehLanguageTranslatedFlag + ehLanguageRewriteFlag)) {
+  bool matchesBase(int baseCode) {
+    if (translated && excludedMasks.contains(baseCode + ehLanguageTranslatedFlag)) {
       return true;
     }
+    if (rewrite && excludedMasks.contains(baseCode + ehLanguageRewriteFlag)) {
+      return true;
+    }
+    if (!translated && !rewrite && baseCode != 0 && excludedMasks.contains(baseCode)) {
+      return true;
+    }
+    return false;
   }
-  if (translated && excludedMasks.contains(baseCode + ehLanguageTranslatedFlag)) {
-    return true;
+
+  /// 没有基础语言标签：原版按日语原版处理（不可排除）；只有 translated/rewrite
+  /// 的按日语翻译/改写档判定。
+  if (baseCodes.isEmpty) {
+    return (translated || rewrite) && matchesBase(0);
   }
-  if (rewrite && excludedMasks.contains(baseCode + ehLanguageRewriteFlag)) {
-    return true;
-  }
-  if (!translated && !rewrite && baseCode != 0 && excludedMasks.contains(baseCode)) {
-    return true;
-  }
-  return false;
+  return baseCodes.any(matchesBase);
 }
 
 /// 画廊是否应被账号 Excluded Languages 过滤隐藏。
