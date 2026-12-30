@@ -137,13 +137,13 @@ void main() {
     });
 
     test('GoogleDriveSetting normalizes target path and migrates legacy JHenTai', () {
-      expect(GoogleDriveSetting.defaultFolderPath, 'H盘/aliceemoce/jhentai/download');
-      expect(GoogleDriveSetting.normalizeFolderPath(r'H盘\aliceemoce\jhentai\download/'), 'H盘/aliceemoce/jhentai/download');
-      expect(GoogleDriveSetting.normalizeFolderPath('   '), 'H盘/aliceemoce/jhentai/download');
+      expect(GoogleDriveSetting.defaultFolderPath, 'H盘/jhentai/jhentai/download');
+      expect(GoogleDriveSetting.normalizeFolderPath(r'H盘\jhentai\jhentai\download/'), 'H盘/jhentai/jhentai/download');
+      expect(GoogleDriveSetting.normalizeFolderPath('   '), 'H盘/jhentai/jhentai/download');
       final GoogleDriveSetting legacy = GoogleDriveSetting()..applyBeanConfig('{"folderName":"JHenTai"}');
-      expect(legacy.folderName.value, 'H盘/aliceemoce/jhentai/download');
-      final GoogleDriveSetting custom = GoogleDriveSetting()..applyBeanConfig('{"folderName":"H盘\\\\aliceemoce/jhentai/download/"}');
-      expect(custom.folderName.value, 'H盘/aliceemoce/jhentai/download');
+      expect(legacy.folderName.value, 'H盘/jhentai/jhentai/download');
+      final GoogleDriveSetting custom = GoogleDriveSetting()..applyBeanConfig('{"folderName":"H盘\\\\jhentai/jhentai/download/"}');
+      expect(custom.folderName.value, 'H盘/jhentai/jhentai/download');
     });
 
     test('galleryFolderName matches local download folder naming rule', () {
@@ -194,13 +194,13 @@ void main() {
     test('resolveFolderPath finds existing shared-drive target path level by level', () async {
       final _FakeDriveAdapter adapter = _FakeDriveAdapter()
         ..existingFolders['H盘'] = 'h-drive-folder'
-        ..folderTree['h-drive-folder'] = <String, String>{'aliceemoce': 'alice-folder'}
+        ..folderTree['h-drive-folder'] = <String, String>{'jhentai': 'alice-folder'}
         ..folderTree['alice-folder'] = <String, String>{'jhentai': 'jhentai-folder'}
         ..folderTree['jhentai-folder'] = <String, String>{'download': 'download-folder'};
       final Dio dio = Dio()..httpClientAdapter = adapter;
       final GoogleDriveApi api = GoogleDriveApi(dio: dio, tokenProvider: ({bool forceRefresh = false}) async => 'token');
 
-      final String id = await api.resolveFolderPath('H盘/aliceemoce/jhentai/download', createIfMissing: false);
+      final String id = await api.resolveFolderPath('H盘/jhentai/jhentai/download', createIfMissing: false);
       expect(id, 'download-folder');
       expect(adapter.requests.every((RequestOptions r) => r.method == 'GET'), isTrue);
       expect(adapter.requests.length, 4);
@@ -505,11 +505,11 @@ void main() {
       try {
         final Stopwatch watch = Stopwatch()..start();
         final String? mounted = googleDriveUploadService.resolveMountedDriveAbsolutePath(
-          'Z:/H盘/aliceemoce/jhentai/download/4437778 - sira 02 [AI Generated]/0.webp',
+          'Z:/H盘/jhentai/jhentai/download/4437778 - sira 02 [AI Generated]/0.webp',
         );
         final String? mapped =
             googleDriveUploadService.resolveMountedPathForLegacyLocalPath(
-          'Z:/H盘/aliceemoce/jhentai/download/4437778 - sira 02 [AI Generated]/0.webp',
+          'Z:/H盘/jhentai/jhentai/download/4437778 - sira 02 [AI Generated]/0.webp',
         );
         watch.stop();
 

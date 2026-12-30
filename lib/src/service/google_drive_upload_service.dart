@@ -249,7 +249,7 @@ class GoogleDriveUploadService with JHLifeCircleBeanErrorCatch implements JHLife
   /// 判断存储路径是否已经是挂载盘（如 `G:\`）下的绝对路径，是则返回规范化后的路径。
   ///
   /// 云端直存把图片写入 [GoogleDriveSetting.mountRootPath] 下的真实文件并直接把绝对路径存进
-  /// DB（例：`G:\H盘/aliceemoce/jhentai/download\<gid - title>\0.webp`）。这类路径之前被
+  /// DB（例：`G:\H盘/jhentai/download\<gid - title>\0.webp`）。这类路径之前被
   /// 当成普通本地文件，绕过云端直读缓存、直接同步读 rclone WinFsp 盘，导致下载页/阅读页
   /// 封面整片加载不出来。这里只做纯字符串判断，不碰文件系统。
   String? resolveMountedDriveAbsolutePath(String? storedPath) {
