@@ -465,7 +465,7 @@ Future<List<Gallery>> applyGalleryRulesAndSingleParody(
 
   List<Gallery> candidates = galleries;
   if (!disableFilterForLanguage) {
-    final Set<int> excludedMasks = siteSetting.excludedLanguageMasks.toSet();
+    final Set<int> excludedMasks = SiteSetting.excludedLanguageMasks.toSet();
     if (excludedMasks.isNotEmpty) {
       candidates = galleries
           .where((Gallery gallery) => !isGalleryExcludedByAccountLanguageFilter(gallery, excludedMasks))

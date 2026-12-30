@@ -337,7 +337,7 @@ class GalleryStatsRankService extends GetxService {
           /// （或开了「仅单原作」）且缓存列表没带齐 tags/uploader，就得补抓一次详情页，
           /// 否则缓存越热、屏蔽规则与单原作过滤越容易失效。
           final bool needLanguageTags = !disableFilterForLanguage &&
-              siteSetting.excludedLanguageMasks.isNotEmpty &&
+              SiteSetting.excludedLanguageMasks.isNotEmpty &&
               gallery.tags.isEmpty;
           final bool needDetailForRules = (detailRuleNeeds.tag && gallery.tags.isEmpty) ||
               (detailRuleNeeds.uploader && gallery.uploader == null) ||

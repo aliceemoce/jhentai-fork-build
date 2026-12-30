@@ -1042,7 +1042,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
   /// 账号语言过滤（Excluded Languages）同样依赖详情标签：镜像列表缺标签时即使没有
   /// 标签屏蔽规则，也要补抓详情页后再判语言。
   Future<bool> _hasDetailDependentGalleryRules() async {
-    if (!state.searchConfig.disableFilterForLanguage && siteSetting.excludedLanguageMasks.isNotEmpty) {
+    if (!state.searchConfig.disableFilterForLanguage && SiteSetting.excludedLanguageMasks.isNotEmpty) {
       return true;
     }
     return hasGalleryDetailDependentBlockRules(skipSiteHiddenSyncGroups: state.searchConfig.disableFilterForTags);
