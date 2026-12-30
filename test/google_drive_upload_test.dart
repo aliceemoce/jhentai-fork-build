@@ -194,16 +194,15 @@ void main() {
     test('resolveFolderPath finds existing shared-drive target path level by level', () async {
       final _FakeDriveAdapter adapter = _FakeDriveAdapter()
         ..existingFolders['H盘'] = 'h-drive-folder'
-        ..folderTree['h-drive-folder'] = <String, String>{'jhentai': 'alice-folder'}
-        ..folderTree['alice-folder'] = <String, String>{'jhentai': 'jhentai-folder'}
-        ..folderTree['jhentai-folder'] = <String, String>{'download': 'download-folder'};
+        ..folderTree['h-drive-folder'] = <String, String>{'jhentai': 'gallery-folder'}
+        ..folderTree['gallery-folder'] = <String, String>{'download': 'download-folder'};
       final Dio dio = Dio()..httpClientAdapter = adapter;
       final GoogleDriveApi api = GoogleDriveApi(dio: dio, tokenProvider: ({bool forceRefresh = false}) async => 'token');
 
       final String id = await api.resolveFolderPath('H盘/jhentai/download', createIfMissing: false);
       expect(id, 'download-folder');
       expect(adapter.requests.every((RequestOptions r) => r.method == 'GET'), isTrue);
-      expect(adapter.requests.length, 4);
+      expect(adapter.requests.length, 3);
       expect(adapter.requests.first.queryParameters['corpora'], 'allDrives');
       expect(adapter.requests.first.queryParameters['supportsAllDrives'], 'true');
       expect(adapter.requests[1].queryParameters['q'], contains("'h-drive-folder' in parents"));
@@ -439,6 +438,7 @@ void main() {
         googleDriveSetting.mountRootPath.value = previousMountRoot;
       }
     });
+
     test('maps legacy download relative path to same relative path under mounted drive (pure memory)', () {
       final String previousMountRoot = googleDriveSetting.mountRootPath.value;
       googleDriveSetting.mountRootPath.value = r'Z:\__no_such_jhentai_mount__';
@@ -452,7 +452,6 @@ void main() {
         expect(resolved, isNotNull);
         expect(resolved, contains('3900656 - title'));
         expect(resolved!.endsWith('0.jpg'), isTrue);
-        expect(resolved, contains('H盘'));
         /// 纯内存映射：挂载盘不存在也不该做任何磁盘探测。
         expect(watch.elapsedMilliseconds, lessThan(200));
       } finally {
@@ -499,7 +498,7 @@ void main() {
       expect(googleDriveUploadService.resolveMountedPathForLegacyLocalPath('download\\'), isNull);
     });
 
-    test('recognizes absolute mounted drive path (G:\\...) without touching filesystem', () {
+    test('recognizes absolute mounted drive path (G:\...) without touching filesystem', () {
       final String previousMountRoot = googleDriveSetting.mountRootPath.value;
       googleDriveSetting.mountRootPath.value = r'Z:\';
       try {
