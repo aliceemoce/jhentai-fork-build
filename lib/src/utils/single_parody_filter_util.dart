@@ -12,6 +12,8 @@ import 'package:jhentai/src/service/log.dart';
 import 'package:jhentai/src/service/my_tags_block_sync.dart';
 import 'package:jhentai/src/service/tag_translation_service.dart';
 import 'package:jhentai/src/setting/preference_setting.dart';
+import 'package:jhentai/src/setting/site_setting.dart';
+import 'package:jhentai/src/utils/account_language_filter_util.dart';
 import 'package:jhentai/src/utils/eh_spider_parser.dart';
 import 'package:jhentai/src/utils/single_parody_rules.dart';
 
@@ -422,9 +424,11 @@ Future<bool> hasGalleryDetailDependentBlockRules({bool skipSiteHiddenSyncGroups 
 ///   [DeletedDownloadRecordService] 的语义是「never shows them again」。
 /// - [disableFilterForTags] 开（f_sft=on）：按「禁用标签过滤」语义跳过账号 Hidden
 ///   同步组，不再按标签隐藏；本机自建规则仍生效。
-/// - [disableFilterForLanguage] / [disableFilterForUploader] 只作用于发给站点的
-///   请求参数（search_config.dart 的 f_sfl / f_sfu），本地过滤层无对应规则，
-///   此处接收仅为让三处调用点共用同一入口。
+/// - [disableFilterForLanguage] 关（f_sfl 未传）且已同步到账号 Excluded Languages 掩码时，
+///   本地按该掩码复刻 E 站账号语言过滤（镜像浏览匿名请求时服务端过滤不生效，必须本地做）；
+///   开（f_sfl=on）时本地也不过滤语言，并同时作用于发给站点的请求参数。
+/// - [disableFilterForUploader] 只作用于发给站点的请求参数（search_config.dart 的 f_sfu），
+///   本地过滤层无对应规则。
 Future<List<Gallery>> applySearchFilters(
   List<Gallery> galleries, {
   required bool enableSingleParody,
@@ -440,6 +444,7 @@ Future<List<Gallery>> applySearchFilters(
     // 恒 false：已删下载记录等 gid 额外规则对三处统一生效，不再由调用方透传。
     skipExtraBlockRuleProviders: false,
     skipSiteHiddenSyncGroups: disableFilterForTags,
+    disableFilterForLanguage: disableFilterForLanguage,
     skipTagTranslate: skipTagTranslate,
     onBlockedByRules: onBlockedByRules,
   );
@@ -450,6 +455,7 @@ Future<List<Gallery>> applyGalleryRulesAndSingleParody(
   required bool enableSingleParody,
   bool skipExtraBlockRuleProviders = false,
   bool skipSiteHiddenSyncGroups = false,
+  bool disableFilterForLanguage = true,
   bool skipTagTranslate = false,
   void Function(int blockedByRules)? onBlockedByRules,
 }) async {
@@ -457,12 +463,26 @@ Future<List<Gallery>> applyGalleryRulesAndSingleParody(
     return galleries;
   }
 
+  List<Gallery> candidates = galleries;
+  if (!disableFilterForLanguage) {
+    final Set<int> excludedMasks = siteSetting.excludedLanguageMasks.toSet();
+    if (excludedMasks.isNotEmpty) {
+      candidates = galleries
+          .where((Gallery gallery) => !isGalleryExcludedByAccountLanguageFilter(gallery, excludedMasks))
+          .toList();
+    }
+  }
+  if (candidates.isEmpty) {
+    onBlockedByRules?.call(galleries.length);
+    return candidates;
+  }
+
   if (!skipTagTranslate) {
-    await Future.wait(galleries.map((gallery) => tagTranslationService.translateTagsIfNeeded(gallery.tags)));
+    await Future.wait(candidates.map((gallery) => tagTranslationService.translateTagsIfNeeded(gallery.tags)));
   }
 
   final filtered = await localBlockRuleService.executeRules(
-    galleries,
+    candidates,
     skipExtraBlockRuleProviders: skipExtraBlockRuleProviders,
     skipSiteHiddenSyncGroups: skipSiteHiddenSyncGroups,
   );

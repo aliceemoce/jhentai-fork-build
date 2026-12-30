@@ -779,6 +779,7 @@ return list.map(_parseGalleryMetadata).whereType<GalleryMetadata>().toList();
     FrontPageDisplayType frontPageDisplayType,
     bool isLargeThumbnail,
     int thumbnailRows,
+    List<int> excludedLanguageMasks,
   }) settingPage2SiteSetting(Headers headers, dynamic data) {
     Document document = parse(data as String);
     List<Element> items = document.querySelectorAll('.optouter');
@@ -829,7 +830,30 @@ return list.map(_parseGalleryMetadata).whereType<GalleryMetadata>().toList();
       frontPageDisplayType: frontPageDisplayType,
       isLargeThumbnail: isLargeThumbnail,
       thumbnailRows: thumbnailRows,
+      excludedLanguageMasks: _parseExcludedLanguageMasks(document),
     );
+  }
+
+  /// 账号设置页 `/uconfig.php` 的「Excluded Languages」（`#xlasel` 表格）：
+  /// 已勾选的 `xl_<mask>` 复选框即该账号排除的语言/翻译/改写档位。
+  static List<int> settingPage2ExcludedLanguageMasks(Headers headers, dynamic data) {
+    return _parseExcludedLanguageMasks(parse(data as String));
+  }
+
+  static List<int> _parseExcludedLanguageMasks(Document document) {
+    final Set<int> masks = <int>{};
+    for (final Element input in document.querySelectorAll('#xlasel input')) {
+      final String name = input.attributes['name'] ?? '';
+      if (!name.startsWith('xl_') || input.attributes['checked'] == null) {
+        continue;
+      }
+      final int? mask = int.tryParse(name.substring(3));
+      if (mask != null && mask > 0) {
+        masks.add(mask);
+      }
+    }
+    final List<int> sorted = masks.toList()..sort();
+    return sorted;
   }
 
   static ({bool isDonator, int? currentConsumption, int? totalLimit, int? resetCost}) homePage2ImageLimit(Headers headers, dynamic data) {

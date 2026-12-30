@@ -16,6 +16,7 @@ import 'package:jhentai/src/service/gallery_engagement_stats_store.dart';
 import 'package:jhentai/src/service/log.dart';
 import 'package:jhentai/src/service/stats_search_list_store.dart';
 import 'package:jhentai/src/setting/preference_setting.dart';
+import 'package:jhentai/src/setting/site_setting.dart';
 import 'package:jhentai/src/utils/eh_spider_parser.dart';
 import 'package:jhentai/src/utils/single_parody_filter_util.dart';
 import 'package:jhentai/src/utils/single_parody_rules.dart';
@@ -335,8 +336,12 @@ class GalleryStatsRankService extends GetxService {
           /// 次数缓存命中时不再为取数抓详情页；但只要本地还有 tag/uploader 规则
           /// （或开了「仅单原作」）且缓存列表没带齐 tags/uploader，就得补抓一次详情页，
           /// 否则缓存越热、屏蔽规则与单原作过滤越容易失效。
+          final bool needLanguageTags = !disableFilterForLanguage &&
+              siteSetting.excludedLanguageMasks.isNotEmpty &&
+              gallery.tags.isEmpty;
           final bool needDetailForRules = (detailRuleNeeds.tag && gallery.tags.isEmpty) ||
-              (detailRuleNeeds.uploader && gallery.uploader == null);
+              (detailRuleNeeds.uploader && gallery.uploader == null) ||
+              needLanguageTags;
           final bool needDetailForSingleParody = singleParodyOn &&
               gallery.tags.isEmpty &&
               singleParodyVerdictFromCache(gallery.gid) == null;

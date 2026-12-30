@@ -26,6 +26,7 @@ import '../../service/clash_bridge_service.dart';
 import '../../routes/routes.dart';
 import '../../setting/user_setting.dart';
 import '../../setting/mirror_download_setting.dart';
+import '../../setting/site_setting.dart';
 import '../../utils/eh_spider_parser.dart';
 import '../../utils/equivalent_artist_util.dart';
 import '../../utils/gallery_card_download_menu_util.dart';
@@ -1013,6 +1014,7 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
           submitted,
           enableSingleParody: false,
           skipSiteHiddenSyncGroups: state.searchConfig.disableFilterForTags,
+          disableFilterForLanguage: state.searchConfig.disableFilterForLanguage,
           skipTagTranslate: true,
         );
         final bool stillSingleParody = preferenceSetting.onlySingleParody.value;
@@ -1037,7 +1039,12 @@ abstract class BasePageLogic extends GetxController with Scroll2TopLogicMixin, U
   }
 
   /// 本地屏蔽规则里是否存在必须拿到标签 / 上传者才能判定的画廊规则。
-  Future<bool> _hasDetailDependentGalleryRules() {
+  /// 账号语言过滤（Excluded Languages）同样依赖详情标签：镜像列表缺标签时即使没有
+  /// 标签屏蔽规则，也要补抓详情页后再判语言。
+  Future<bool> _hasDetailDependentGalleryRules() async {
+    if (!state.searchConfig.disableFilterForLanguage && siteSetting.excludedLanguageMasks.isNotEmpty) {
+      return true;
+    }
     return hasGalleryDetailDependentBlockRules(skipSiteHiddenSyncGroups: state.searchConfig.disableFilterForTags);
   }
 

@@ -89,6 +89,7 @@ class _SettingEHProfilePageState extends State<SettingEHProfilePage> {
       FrontPageDisplayType frontPageDisplayType,
       bool isLargeThumbnail,
       int thumbnailRows,
+      List<int> excludedLanguageMasks,
     }) settings;
     try {
       settings = await retry(

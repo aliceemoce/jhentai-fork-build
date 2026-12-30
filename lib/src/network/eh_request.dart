@@ -1212,6 +1212,16 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     return _parseResponse(response, parser);
   }
 
+  /// 账号设置页 `/uconfig.php` 的语言排除掩码（`#xlasel` 的 `xl_*` 复选框）。
+  /// 镜像浏览模式也必须拿到账号真实配置：带 E 站登录 Cookie 请求原站/已启用通用反代，
+  /// 遇 IP ban / Sad Panda 时与 My Tags 一样切换出口重试（最多 15 次）。
+  Future<T> requestExcludedLanguages<T>({required HtmlParser<T> parser}) {
+    return _withSiteIpBanRecovery(() async {
+      Response response = await _getWithErrorHandler(EHConsts.EUconfig);
+      return _parseResponse(response, parser);
+    }, tag: 'excludedLanguages');
+  }
+
   Future<T> createProfile<T>({HtmlParser<T>? parser}) async {
     Response response = await _postWithErrorHandler(
       EHConsts.EUconfig,
