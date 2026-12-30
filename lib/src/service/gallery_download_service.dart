@@ -2548,6 +2548,16 @@ class GalleryDownloadService extends GetxController
     unawaited(_finishGalleryOrRepair(gallery, info));
   }
 
+  /// F127: 判断图片槽位是否属于「非完成态但已经没有在途任务」的孤儿。
+  static bool isOrphanDownloadSlot({
+    required DownloadStatus? status,
+    required bool hasActiveTask,
+  }) {
+    return status != DownloadStatus.downloaded &&
+        status != DownloadStatus.downloadFailed &&
+        !hasActiveTask;
+  }
+
   /// 该画廊所有阶段都已处理完：全下完就落完成态，还有失败图/缺行就进入补漏。
   ///
   /// 旧逻辑的完成判定是 `curCount == totalCount`，只要有一张图永久失败就
@@ -2581,6 +2591,19 @@ class GalleryDownloadService extends GetxController
         continue;
       }
       if (status == DownloadStatus.downloadFailed) {
+        failed.add(serialNo);
+        continue;
+      }
+
+      /// F127: 兜底孤儿图片槽位。异常逃出 executor 时任务已被移除，但图片状态
+      /// 还停在 downloading / switching，旧逻辑见到非完成态直接 return，画廊就
+      /// 永久停住（日志表现是 Executor exception 后再无任何该画廊进展）。
+      /// 没有任何在途任务时把它记进补漏队列，交给 Repair round 重新解析/下载。
+      if (isOrphanDownloadSlot(status: status, hasActiveTask: info.tasks.isNotEmpty)) {
+        _failedImageKeys.add('${gallery.gid}:$serialNo');
+        log.warning(
+          'Orphan image $serialNo of gallery ${gallery.gid} has status $status but no active task, hand over to repair round',
+        );
         failed.add(serialNo);
         continue;
       }
@@ -3360,29 +3383,12 @@ class GalleryDownloadService extends GetxController
 
       Response response;
       try {
-        response = await retry(
-          () => ehRequest.download(
-            url: image.url,
-            path: path,
-            receiveTimeout: 3 * 60 * 1000,
-            cancelToken: galleryDownloadInfo.cancelToken,
-            onReceiveProgress: (int count, int total) =>
-                galleryDownloadInfo.speedComputer.updateProgress(count, total, serialNo),
-          ),
-          maxAttempts: _maxRetryTimes,
-
-          /// 403 is due to broken H@H node, we should re-parse
-          /// If we have not downloaded any bytes, we should re-parse because we might encounter a death H@H node
-          retryIf: (e) =>
-              e is DioException &&
-              e.type != DioExceptionType.cancel &&
-              (e.response == null || e.response!.statusCode != 403) &&
-              galleryDownloadInfo.speedComputer.getImageDownloadedBytes(serialNo) > 0,
-          onRetry: (e) {
-            log.download(
-                'Download ${gallery.title} image: $serialNo failed, retry. Reason: ${(e as DioException).errorMsg}. Url:${image.url}');
-            galleryDownloadInfo.speedComputer.resetProgress(serialNo);
-          },
+        response = await _downloadToFileWithMirrorFallback(
+          gallery,
+          image,
+          serialNo,
+          galleryDownloadInfo,
+          path,
         );
       } on DioException catch (e) {
         if (e.type == DioExceptionType.cancel) {
@@ -3404,6 +3410,16 @@ class GalleryDownloadService extends GetxController
         }
 
         return _retryImageAfterFailure(gallery, serialNo, 'download image: ${e.message}');
+      } catch (e, s) {
+        if (e is CancelException) {
+          return;
+        }
+        // F127: 任何未包装异常（原始 HttpException/SocketException 等）都不能逃出
+        // executor，否则图片状态悬挂、画廊再也不推进。
+        log.download(
+            'Download ${gallery.title} image: $serialNo failed unexpectedly, try re-parse. Reason: $e. Url:${image.url}');
+        log.debug(s);
+        return _reParseImageUrlAndDownload(gallery, serialNo);
       }
 
       /// what we downloaded is not an valid image
@@ -3446,6 +3462,159 @@ class GalleryDownloadService extends GetxController
     };
   }
 
+  /// F127: 云端直存取字节：原始直链优先，镜像代理作为失败回退。
+  ///
+  /// 历史库中图片 URL 已改写成单点 `proxy.4545810.xyz`，候选列表会先反解出
+  /// 原始 H@H 链接；单候选失败不会丢掉整张图，而是切到下一个候选。
+  Future<Uint8List> _downloadBytesWithMirrorFallback(
+    GalleryDownloadedData gallery,
+    GalleryImage image,
+    int serialNo,
+    GalleryDownloadInfo info,
+  ) async {
+    final List<String> candidates = mirrorDownloadService.imageDownloadCandidateUrls(
+      gallery.gid,
+      image.url,
+      allowProxy: mirrorDownloadSetting.enableMirrorDownload.isTrue,
+    );
+    final List<String> urls = candidates.isEmpty ? <String>[image.url] : candidates;
+    Object? lastError;
+    StackTrace? lastStack;
+    for (int i = 0; i < urls.length; i++) {
+      final String url = urls[i];
+      try {
+        final Uint8List bytes = await retry(
+          () => ehRequest.downloadBytes(
+            url: url,
+            receiveTimeout: 3 * 60 * 1000,
+            cancelToken: info.cancelToken,
+            onReceiveProgress: (int count, int total) =>
+                info.speedComputer.updateProgress(count, total, serialNo),
+          ),
+          maxAttempts: _maxRetryTimes,
+          retryIf: (e) =>
+              e is DioException &&
+              e.type != DioExceptionType.cancel &&
+              (e.response == null || e.response!.statusCode != 403) &&
+              info.speedComputer.getImageDownloadedBytes(serialNo) > 0,
+          onRetry: (e) {
+            log.download(
+                'Download ${gallery.title} image: $serialNo failed, retry. Reason: ${(e as DioException).errorMsg}. Url:$url');
+            info.speedComputer.resetProgress(serialNo);
+          },
+        );
+        if (i > 0) {
+          log.download(
+              'Download ${gallery.title} image: $serialNo succeeded via fallback candidate ${i + 1}/${urls.length}: $url');
+        }
+        return bytes;
+      } on DioException catch (e, s) {
+        if (e.type == DioExceptionType.cancel) {
+          rethrow;
+        }
+        lastError = e;
+        lastStack = s;
+        if (i < urls.length - 1) {
+          log.download(
+              'Download ${gallery.title} image: $serialNo candidate failed, try next (${i + 2}/${urls.length}). Reason: ${e.errorMsg}. Url:$url');
+          info.speedComputer.resetProgress(serialNo);
+          continue;
+        }
+        rethrow;
+      } catch (e, s) {
+        if (e is CancelException) {
+          rethrow;
+        }
+        lastError = e;
+        lastStack = s;
+        if (i < urls.length - 1) {
+          log.download(
+              'Download ${gallery.title} image: $serialNo candidate failed unexpectedly, try next (${i + 2}/${urls.length}). Reason: $e. Url:$url');
+          info.speedComputer.resetProgress(serialNo);
+          continue;
+        }
+        rethrow;
+      }
+    }
+    Error.throwWithStackTrace(lastError ?? StateError('no download candidate'), lastStack ?? StackTrace.current);
+  }
+
+  /// F127: 本地模式下载到文件：同一份候选列表，候选失败自动切换。
+  Future<Response> _downloadToFileWithMirrorFallback(
+    GalleryDownloadedData gallery,
+    GalleryImage image,
+    int serialNo,
+    GalleryDownloadInfo info,
+    String path,
+  ) async {
+    final List<String> candidates = mirrorDownloadService.imageDownloadCandidateUrls(
+      gallery.gid,
+      image.url,
+      allowProxy: mirrorDownloadSetting.enableMirrorDownload.isTrue,
+    );
+    final List<String> urls = candidates.isEmpty ? <String>[image.url] : candidates;
+    Object? lastError;
+    StackTrace? lastStack;
+    for (int i = 0; i < urls.length; i++) {
+      final String url = urls[i];
+      try {
+        final Response response = await retry(
+          () => ehRequest.download(
+            url: url,
+            path: path,
+            receiveTimeout: 3 * 60 * 1000,
+            cancelToken: info.cancelToken,
+            onReceiveProgress: (int count, int total) =>
+                info.speedComputer.updateProgress(count, total, serialNo),
+          ),
+          maxAttempts: _maxRetryTimes,
+          retryIf: (e) =>
+              e is DioException &&
+              e.type != DioExceptionType.cancel &&
+              (e.response == null || e.response!.statusCode != 403) &&
+              info.speedComputer.getImageDownloadedBytes(serialNo) > 0,
+          onRetry: (e) {
+            log.download(
+                'Download ${gallery.title} image: $serialNo failed, retry. Reason: ${(e as DioException).errorMsg}. Url:$url');
+            info.speedComputer.resetProgress(serialNo);
+          },
+        );
+        if (i > 0) {
+          log.download(
+              'Download ${gallery.title} image: $serialNo succeeded via fallback candidate ${i + 1}/${urls.length}: $url');
+        }
+        return response;
+      } on DioException catch (e, s) {
+        if (e.type == DioExceptionType.cancel) {
+          rethrow;
+        }
+        lastError = e;
+        lastStack = s;
+        if (i < urls.length - 1) {
+          log.download(
+              'Download ${gallery.title} image: $serialNo candidate failed, try next (${i + 2}/${urls.length}). Reason: ${e.errorMsg}. Url:$url');
+          info.speedComputer.resetProgress(serialNo);
+          continue;
+        }
+        rethrow;
+      } catch (e, s) {
+        if (e is CancelException) {
+          rethrow;
+        }
+        lastError = e;
+        lastStack = s;
+        if (i < urls.length - 1) {
+          log.download(
+              'Download ${gallery.title} image: $serialNo candidate failed unexpectedly, try next (${i + 2}/${urls.length}). Reason: $e. Url:$url');
+          info.speedComputer.resetProgress(serialNo);
+          continue;
+        }
+        rethrow;
+      }
+    }
+    Error.throwWithStackTrace(lastError ?? StateError('no download candidate'), lastStack ?? StackTrace.current);
+  }
+
   /// 云端直存：从网络取图片字节后直接上传 Google Drive，全程不在本地写图片文件。
   Future<void> _downloadCloudDirectImageTask(
     GalleryDownloadedData gallery,
@@ -3458,27 +3627,11 @@ class GalleryDownloadService extends GetxController
 
     Uint8List bytes;
     try {
-      bytes = await retry(
-        () => ehRequest.downloadBytes(
-          url: image.url,
-          receiveTimeout: 3 * 60 * 1000,
-          cancelToken: galleryDownloadInfo.cancelToken,
-          onReceiveProgress: (int count, int total) =>
-              galleryDownloadInfo.speedComputer.updateProgress(count, total, serialNo),
-        ),
-        maxAttempts: _maxRetryTimes,
-
-        /// 与本地下载一致：403 是坏 H@H 节点，需要重解析；已收到字节的中断才重试。
-        retryIf: (e) =>
-            e is DioException &&
-            e.type != DioExceptionType.cancel &&
-            (e.response == null || e.response!.statusCode != 403) &&
-            galleryDownloadInfo.speedComputer.getImageDownloadedBytes(serialNo) > 0,
-        onRetry: (e) {
-          log.download(
-              'Download ${gallery.title} image: $serialNo failed, retry. Reason: ${(e as DioException).errorMsg}. Url:${image.url}');
-          galleryDownloadInfo.speedComputer.resetProgress(serialNo);
-        },
+      bytes = await _downloadBytesWithMirrorFallback(
+        gallery,
+        image,
+        serialNo,
+        galleryDownloadInfo,
       );
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) {
@@ -3496,6 +3649,15 @@ class GalleryDownloadService extends GetxController
         return;
       }
       return _retryImageAfterFailure(gallery, serialNo, 'download image: ${e.message}');
+    } catch (e, s) {
+      if (e is CancelException) {
+        return;
+      }
+      // F127: 原始 HttpException/SocketException 等统一转补漏，不允许逃出 executor。
+      log.download(
+          'Download ${gallery.title} image: $serialNo failed unexpectedly, try re-parse. Reason: $e. Url:${image.url}');
+      log.debug(s);
+      return _reParseImageUrlAndDownload(gallery, serialNo);
     }
 
     // 站点报错/镜像错误页检测（原本读本地文件，这里直接按内存字节判断）。

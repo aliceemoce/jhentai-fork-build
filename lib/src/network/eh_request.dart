@@ -1445,20 +1445,33 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     final Dio client = (targetUri != null && _isMirrorImageHost(targetUri.host))
         ? _mirrorImageClientFor(targetUri.host)
         : _dio;
-    Response response = await client.download(
-      url,
-      path,
-      onReceiveProgress: onReceiveProgress,
-      shouldAppendFile: appendMode,
-      cancelToken: cancelToken,
-      deleteOnError: deleteOnError,
-      options: Options(
-        preserveHeaderCase: preserveHeaderCase,
-        headers: range == null ? null : {'Range': range},
-        receiveTimeout: Duration(milliseconds: receiveTimeout ?? 0),
-        extra: const {EHRequestMeter.extraCategoryKey: 'image'},
-      ),
-    );
+    Response response;
+    try {
+      response = await client.download(
+        url,
+        path,
+        onReceiveProgress: onReceiveProgress,
+        shouldAppendFile: appendMode,
+        cancelToken: cancelToken,
+        deleteOnError: deleteOnError,
+        options: Options(
+          preserveHeaderCase: preserveHeaderCase,
+          headers: range == null ? null : {'Range': range},
+          receiveTimeout: Duration(milliseconds: receiveTimeout ?? 0),
+          extra: const {EHRequestMeter.extraCategoryKey: 'image'},
+        ),
+      );
+    } on DioException {
+      rethrow;
+    } catch (e) {
+      // F127: 底层流/磁盘异常必须统一归类为 DioException，调用方的重试/补漏
+      // 分支才能接住；否则异常会直接逃出 executor，留下永远 downloading 的图片。
+      throw DioException(
+        requestOptions: RequestOptions(path: url),
+        type: DioExceptionType.unknown,
+        error: e,
+      );
+    }
 
     if (parser == null) {
       return response as T;
@@ -1480,16 +1493,27 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     final Dio client = (targetUri != null && _isMirrorImageHost(targetUri.host))
         ? _mirrorImageClientFor(targetUri.host)
         : _dio;
-    final Response<ResponseBody> response = await client.get<ResponseBody>(
-      url,
-      cancelToken: cancelToken,
-      options: Options(
-        responseType: ResponseType.stream,
-        preserveHeaderCase: preserveHeaderCase,
-        receiveTimeout: Duration(milliseconds: receiveTimeout ?? 0),
-        extra: const {EHRequestMeter.extraCategoryKey: 'image'},
-      ),
-    );
+    Response<ResponseBody> response;
+    try {
+      response = await client.get<ResponseBody>(
+        url,
+        cancelToken: cancelToken,
+        options: Options(
+          responseType: ResponseType.stream,
+          preserveHeaderCase: preserveHeaderCase,
+          receiveTimeout: Duration(milliseconds: receiveTimeout ?? 0),
+          extra: const {EHRequestMeter.extraCategoryKey: 'image'},
+        ),
+      );
+    } on DioException {
+      rethrow;
+    } catch (e) {
+      throw DioException(
+        requestOptions: RequestOptions(path: url),
+        type: DioExceptionType.unknown,
+        error: e,
+      );
+    }
     final ResponseBody? body = response.data;
     if (body == null) {
       throw DioException(
@@ -1502,10 +1526,24 @@ emyPxgcYxn/eR44/KJ4EBs+lVDR3veyJm+kXQ99b21/+jh5Xos1AnX5iItreGCc=
     final int total = int.tryParse(response.headers.value(Headers.contentLengthHeader) ?? '') ?? -1;
     final BytesBuilder builder = BytesBuilder(copy: false);
     int received = 0;
-    await for (final Uint8List chunk in body.stream) {
-      builder.add(chunk);
-      received += chunk.length;
-      onReceiveProgress?.call(received, total);
+    try {
+      await for (final Uint8List chunk in body.stream) {
+        builder.add(chunk);
+        received += chunk.length;
+        onReceiveProgress?.call(received, total);
+      }
+    } on DioException {
+      rethrow;
+    } catch (e) {
+      // F127: body.stream 阶段的 HttpException（Connection closed while receiving data
+      // / Connection closed before full header was received）不是 DioException；
+      // 不包装就会逃出 _downloadCloudDirectImageTask，导致任务消失、图片悬挂。
+      throw DioException(
+        requestOptions: response.requestOptions,
+        response: response,
+        type: DioExceptionType.receiveTimeout,
+        error: e,
+      );
     }
     return builder.takeBytes();
   }

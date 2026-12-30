@@ -1163,6 +1163,100 @@ class MirrorDownloadService {
     return buildMirrorImageProxyUrl(imageUrl, servingMirror) ?? imageUrl;
   }
 
+  /// F127：把镜像图片代理地址反解回原始 H@H/源站直链。
+  ///
+  /// 历史版本把 `*.hath.network` 直链统一改写成
+  /// `https://proxy.<镜像域>/h/...?proxy_host=<host:port>&proxy_scheme=https`
+  /// 并写入数据库；单点代理一旦 flow 中断，旧图片行就永远失败。下载/阅读
+  /// 前先反解出原始直链作为首选候选，镜像代理只作为失败回退。
+  static String? unwrapMirrorImageProxyUrl(String imageUrl) {
+    final Uri? uri = Uri.tryParse(imageUrl.trim());
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+      return null;
+    }
+    final String? target = uri.queryParameters['proxy_host'];
+    if (target == null || target.isEmpty) {
+      return null;
+    }
+    final String targetScheme = (uri.queryParameters['proxy_scheme'] ?? '').isEmpty
+        ? 'https'
+        : uri.queryParameters['proxy_scheme']!;
+    final List<String> keptRaw = <String>[];
+    for (final String part in uri.query.split('&')) {
+      if (part.isEmpty) {
+        continue;
+      }
+      final int eq = part.indexOf('=');
+      final String rawKey = eq < 0 ? part : part.substring(0, eq);
+      String key;
+      try {
+        key = Uri.decodeQueryComponent(rawKey);
+      } catch (_) {
+        key = rawKey;
+      }
+      if (key == 'proxy_host' || key == 'proxy_scheme') {
+        continue;
+      }
+      keptRaw.add(part);
+    }
+    final String base = '$targetScheme://$target${uri.path}';
+    return keptRaw.isEmpty ? base : '$base?${keptRaw.join('&')}';
+  }
+
+  /// F127：图片下载/阅读候选地址。原始直链优先，随后是放行该目标域的
+  /// 已启用镜像图片代理，最后保留库中旧代理地址兜底；去重且保持顺序。
+  static List<String> imageDownloadCandidateUrls(
+    int gid,
+    String imageUrl, {
+    bool allowProxy = true,
+  }) {
+    final String trimmed = imageUrl.trim();
+    if (trimmed.isEmpty) {
+      return const <String>[];
+    }
+    final String? unwrapped = unwrapMirrorImageProxyUrl(trimmed);
+    final String origin =
+        (unwrapped != null && unwrapped.isNotEmpty) ? unwrapped : trimmed;
+    final List<String> candidates = <String>[origin];
+    if (!allowProxy) {
+      return candidates;
+    }
+    final Uri? originUri = Uri.tryParse(origin);
+    final String host = originUri?.host.toLowerCase() ?? '';
+    if (originUri == null || host.isEmpty) {
+      return candidates;
+    }
+    for (final MirrorSiteConfig mirror in mirrorDownloadSetting.enabledMirrors) {
+      if (isMirrorHostedImageUrl(origin, mirror.baseUrl)) {
+        return candidates;
+      }
+    }
+    final List<String> bases = <String>[];
+    for (final MirrorSiteConfig mirror
+        in _orderedEnabledMirrorsForGallery(gid)) {
+      final String? base = imageProxyBaseForMirror(mirror);
+      if (base != null && !bases.contains(base)) {
+        bases.add(base);
+      }
+    }
+    if (!bases.contains(imageProxyBaseUrl)) {
+      bases.add(imageProxyBaseUrl);
+    }
+    for (final String base in bases) {
+      if (!imageProxyAllowsTargetHost(base, host)) {
+        continue;
+      }
+      final String? proxied = buildImageProxyUrlForBase(origin, base);
+      if (proxied != null && !candidates.contains(proxied)) {
+        candidates.add(proxied);
+      }
+    }
+    if (unwrapped != null && trimmed != origin && !candidates.contains(trimmed)) {
+      candidates.add(trimmed);
+    }
+    return candidates;
+  }
+
   static void _safeDeleteFile(String path) {
     try {
       final File f = File(path);

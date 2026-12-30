@@ -325,13 +325,25 @@ class _EHImageState extends State<EHImage> {
   }
 
   Widget buildNetworkImage(BuildContext context) {
-    final String url = _rewriteMirrorImageUrl(_replaceEXUrl(widget.galleryImage.url));
+    final String rawUrl = _replaceEXUrl(widget.galleryImage.url);
+    final bool useReadCache = widget.enableReadDiskCache;
+    // F127: 阅读页不再只押注镜像单点代理。候选列表把原始直链放第一位，
+    // 镜像代理作为失败回退；旧的已改写代理 URL 也会先反解回原始直链。
+    final List<String> readCandidates = useReadCache
+        ? mirrorDownloadService.imageDownloadCandidateUrls(
+            widget.galleryGid ?? 0,
+            rawUrl,
+            allowProxy:
+                mirrorDownloadSetting.enableMirrorBrowse.isTrue || mirrorDownloadSetting.enableMirrorDownload.isTrue,
+          )
+        : const <String>[];
+    final String url = useReadCache && readCandidates.isNotEmpty ? readCandidates.first : _rewriteMirrorImageUrl(rawUrl);
     final bool useGate = widget.animateOnlyWhenVisible && !widget.disableAnimation;
     final Map<String, String>? headers = _networkImageHeaders(url);
 
     final ImageProvider provider;
-    if (widget.enableReadDiskCache) {
-      final String cacheKey = computeReadImageCacheKey(url: url, gid: widget.galleryGid);
+    if (useReadCache) {
+      final String cacheKey = computeReadImageCacheKey(url: rawUrl, gid: widget.galleryGid);
       provider = _ReadCacheImageProvider(
         debugUrl: url,
         cacheKey: cacheKey,
@@ -340,7 +352,7 @@ class _EHImageState extends State<EHImage> {
         loader: (StreamController<ImageChunkEvent>? chunkEvents) => _loadReadCacheBytes(
           cacheKey: cacheKey,
           url: url,
-          headers: headers,
+          candidateUrls: readCandidates,
           chunkEvents: chunkEvents,
         ),
       );
@@ -499,7 +511,7 @@ class _EHImageState extends State<EHImage> {
   Future<Uint8List?> _loadReadCacheBytes({
     required String cacheKey,
     required String url,
-    Map<String, String>? headers,
+    List<String>? candidateUrls,
     StreamController<ImageChunkEvent>? chunkEvents,
   }) async {
     final Uint8List? cached = await imageDiskCacheService.get(cacheKey);
@@ -507,11 +519,29 @@ class _EHImageState extends State<EHImage> {
       _logReadCacheHit(cacheKey);
       return cached;
     }
-    final Uint8List? bytes = await _fetchImageBytes(Uri.parse(url), headers, chunkEvents);
-    if (bytes != null && bytes.isNotEmpty) {
-      _logReadCacheSaved(cacheKey);
-      unawaited(imageDiskCacheService.put(cacheKey, bytes));
-      return bytes;
+    final List<String> urls = <String>[
+      url,
+      ...?candidateUrls?.where((String candidate) => candidate != url),
+    ];
+    for (int i = 0; i < urls.length; i++) {
+      final String candidate = urls[i];
+      final Uri? uri = Uri.tryParse(candidate);
+      if (uri == null) {
+        continue;
+      }
+      final Uint8List? bytes = await _fetchImageBytes(
+        uri,
+        _networkImageHeaders(candidate),
+        chunkEvents,
+      );
+      if (bytes != null && bytes.isNotEmpty) {
+        if (i > 0) {
+          log.info('Read image succeeded via fallback candidate ${i + 1}/${urls.length}, url=$candidate');
+        }
+        _logReadCacheSaved(cacheKey);
+        unawaited(imageDiskCacheService.put(cacheKey, bytes));
+        return bytes;
+      }
     }
     return null;
   }
