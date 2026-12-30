@@ -272,12 +272,20 @@ class DailyAutoDownloadSetting with JHLifeCircleBeanWithConfigStorage implements
   Future<void> saveEnabled(bool value) async {
     enabled.value = value;
     await saveBeanConfig();
+    final String? err = value
+        ? await WindowsDailyAutoDownloadTaskSync.syncScheduleTime(scheduleTimeLocal.value)
+        : await WindowsDailyAutoDownloadTaskSync.removeScheduleTime();
+    if (err != null) {
+      log.warning('Failed to sync Windows scheduled task after saveEnabled($value): $err');
+    }
   }
 
   Future<void> saveScheduleTimeLocal(String value) async {
     scheduleTimeLocal.value = value;
     await saveBeanConfig();
-    final err = await WindowsDailyAutoDownloadTaskSync.syncScheduleTime(value);
+    final String? err = enabled.value
+        ? await WindowsDailyAutoDownloadTaskSync.syncScheduleTime(value)
+        : await WindowsDailyAutoDownloadTaskSync.removeScheduleTime();
     if (err != null) {
       log.warning('Failed to sync Windows scheduled task to $value: $err');
     }

@@ -10,6 +10,7 @@ import 'package:jhentai/src/pages/download/mixin/basic/multi_select/multi_select
 
 import '../../../../database/database.dart';
 import '../../../../service/gallery_download_service.dart';
+import '../../../../service/log.dart';
 import '../../../../utils/toast_util.dart';
 import '../../../../widget/eh_alert_dialog.dart';
 import '../../mixin/basic/multi_select/multi_select_download_page_state_mixin.dart';
@@ -80,7 +81,12 @@ class GalleryGridDownloadPageLogic extends GetxController
       }
     }
 
-    downloadService.deleteGallery(gallery, deleteImages: deleteImages, isManual: true).then((_) => super.handleRemoveItem(gallery, deleteImages, context));
+    try {
+      await downloadService.deleteGallery(gallery, deleteImages: deleteImages, isManual: true);
+      super.handleRemoveItem(gallery, deleteImages, context);
+    } catch (e, stack) {
+      log.error('Delete downloaded gallery failed, gid=${gallery.gid}', e, stack);
+    }
   }
 
   @override

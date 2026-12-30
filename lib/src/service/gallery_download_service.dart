@@ -122,7 +122,7 @@ class GalleryDownloadService extends GetxController
 
   /// 本地下载根目录当前是否「可读」——独立于云端直存开关的探测结果。
   ///
-  /// 下载根目录可能是指向离线 SMB（`\\192.0.2.12\...`）的符号链接；对里面
+  /// 下载根目录可能是指向离线 SMB（`\\192.168.1.12\...`）的符号链接；对里面
   /// 的文件做 `existsSync` / 读字节会在 IO 线程池里阻塞几十秒，图片一多就把
   /// 阅读页和界面卡成 Windows 未响应。默认 false：后台独立 isolate 探测通过
   /// 之前，所有指向该根目录的本地图片一律显示占位、绝不触碰网络盘。
@@ -134,7 +134,7 @@ class GalleryDownloadService extends GetxController
   DateTime? _localReadProbeLastFailLogAt;
 
   /// 连续探测失败多少次才把「可读」翻成不可读。
-  /// SMB（`\\192.0.2.8\F$`）在 rclone 同步/批量下载争用时，单次目录列举偶发超过
+  /// SMB（`\\192.168.1.8\F$`）在 rclone 同步/批量下载争用时，单次目录列举偶发超过
   /// 超时线很常见；一次抖动就翻转状态会让上千张本地图同时变云朵叉号并重建，
   /// 既误报不可用又造成 2–4 秒 UI 卡顿。连续 3 次（约 30–45 秒）失败才真正门禁。
   static const int _localReadProbeFailThreshold = 3;
@@ -244,7 +244,7 @@ class GalleryDownloadService extends GetxController
 
   /// 探测下载根目录是否真实可写。返回 null 表示可用，否则返回可直接展示的错误描述。
   ///
-  /// 下载根目录在 SMB 上（`\\192.0.2.12\F$\...`），建目录 + 写探针文件的
+  /// 下载根目录在 SMB 上（`\\192.168.1.12\F$\...`），建目录 + 写探针文件的
   /// 每一次同步调用都是一次网络往返。成功结果缓存 30 秒，批量开始/恢复下载
   /// 时不再逐本探测；UI 的「重新检测」传 [force] 强制刷新。
   String? probeDownloadStorage({bool force = false}) {
@@ -343,7 +343,7 @@ class GalleryDownloadService extends GetxController
   }
 
   /// 连续几次落盘失败才认定「下载目录真的不可用」。
-  /// SMB（`\\192.0.2.12\F$`）上单个写请求偶发超时很常见，一次失败就
+  /// SMB（`\\192.168.1.12\F$`）上单个写请求偶发超时很常见，一次失败就
   /// `pauseAll` 会表现成「用户刚点的下载又被暂停」，与
   /// `.workbuddy/rules/never-block-user-manual-actions.md` 冲突。
   static const int _maxStorageFailureStreak = 3;
@@ -1209,6 +1209,8 @@ class GalleryDownloadService extends GetxController
 
     await _clearGalleryDownloadInfoInDatabase(gallery.gid);
     if (deleteImages) {
+      /// 磁盘清理由异步任务执行并吞掉所有异常：离线 SMB 符号链接或 rclone 挂载盘慢 IO
+      /// 绝不能阻塞 UI isolate，更不能在 _clearGalleryInfoInMemory 之前抛错导致卡片不消失。
       _clearDownloadedImageInDisk(gallery);
     }
     _clearGalleryInfoInMemory(gallery);
@@ -1341,7 +1343,7 @@ class GalleryDownloadService extends GetxController
     galleryDownloadInfo.speedComputer.start();
     await _updateImageStatus(gallery, image, serialNo, DownloadStatus.downloading);
     await _updateGalleryDownloadStatus(gallery, DownloadStatus.downloading);
-    _deleteImageInDisk(image, gid: gallery.gid);
+    unawaited(_deleteImageInDisk(image, gid: gallery.gid));
 
     update(['$galleryDownloadSuccessId::${gallery.gid}', '$galleryDownloadProgressId::${gallery.gid}']);
 
@@ -3843,7 +3845,7 @@ class GalleryDownloadService extends GetxController
   Future<void> _tryLoadFromCacheInsteadDownload(
       GalleryDownloadedData gallery, GalleryImage image, int serialNo, String path) async {
     io.File? cachedImageFile = await getCachedImageFile(image.url);
-    if (cachedImageFile != null && cachedImageFile.existsSync()) {
+    if (cachedImageFile != null && await cachedImageFile.exists()) {
       log.debug('download image from cache, gallery: ${gallery.gid}, serialNo:$serialNo');
       await cachedImageFile.copy(path);
       await _updateImageStatus(gallery, image, serialNo, DownloadStatus.downloaded);
@@ -4362,7 +4364,7 @@ class GalleryDownloadService extends GetxController
   /// Per-gallery debounce timers for the on-disk `metadata` sidecar.
   ///
   /// Every downloaded image used to rewrite the whole JSON synchronously on
-  /// the UI isolate. On the SMB download root (192.0.2.12) that is one
+  /// the UI isolate. On the SMB download root (192.168.1.12) that is one
   /// network round-trip per image and freezes the window for seconds per
   /// gallery. The DB is authoritative; this file only lets a leftover folder
   /// be restored. Coalescing a gallery's writes to one every 2s is enough.
@@ -4468,30 +4470,90 @@ class GalleryDownloadService extends GetxController
     }
   }
 
+  /// 异步清理画廊磁盘文件；调用方无需等待，异常只记日志，绝不向 UI 抛出。
   void _clearDownloadedImageInDisk(GalleryDownloadedData gallery) {
-    io.Directory directory = io.Directory(computeGalleryDownloadAbsolutePath(gallery.title, gallery.gid));
-    if (!directory.existsSync()) {
-      return;
-    }
-    directory.deleteSync(recursive: true);
+    unawaited(_clearDownloadedImageInDiskAsync(gallery));
   }
 
-  void _deleteImageInDisk(GalleryImage image, {int? gid}) {
+  Future<void> _clearDownloadedImageInDiskAsync(GalleryDownloadedData gallery) async {
+    final Set<String> mountedDirs = <String>{};
+
+    /// 云端直存：图片在挂载盘画廊目录下（可能是旧相对路径映射或 G:\ 绝对路径）。
+    if (isCloudDirectDownloadActive) {
+      try {
+        mountedDirs.add(googleDriveUploadService.mountedGalleryDirPath(gallery.gid, gallery.title));
+      } catch (e) {
+        log.warning('Resolve mounted gallery dir failed, gid=${gallery.gid}: $e');
+      }
+    }
+    final GalleryDownloadInfo? info = galleryDownloadInfos[gallery.gid];
+    if (info != null) {
+      for (final GalleryImage? image in info.images) {
+        final String? storedPath = image?.path;
+        final String? mounted = googleDriveUploadService.resolveMountedDriveAbsolutePath(storedPath);
+        if (mounted != null) {
+          mountedDirs.add(path.dirname(mounted));
+        }
+      }
+    }
+
+    for (final String dirPath in mountedDirs) {
+      try {
+        final io.Directory dir = io.Directory(dirPath);
+        if (await dir.exists().timeout(const Duration(seconds: 20))) {
+          await dir.delete(recursive: true).timeout(const Duration(minutes: 2));
+          log.info('Deleted mounted gallery dir: $dirPath');
+        }
+      } catch (e) {
+        log.warning('Delete mounted gallery dir skipped/failed: $dirPath ($e)');
+      }
+    }
+
+    /// 云端直存激活时本地下载根目录可能是指向离线 SMB 的符号链接，跳过对它的删除，
+    /// 避免网络盘同步/挂起占用 IO 线程；权威数据在挂载盘，上面已清理。
+    if (isCloudDirectDownloadActive) {
+      return;
+    }
+
+    if (!localDownloadStorageReadable.value) {
+      log.info('Skip local gallery dir delete while download storage unavailable, gid=${gallery.gid}');
+      return;
+    }
+    final String localDirPath = computeGalleryDownloadAbsolutePath(gallery.title, gallery.gid);
+    try {
+      final io.Directory dir = io.Directory(localDirPath);
+      if (await dir.exists().timeout(const Duration(seconds: 20))) {
+        await dir.delete(recursive: true).timeout(const Duration(minutes: 2));
+      }
+    } catch (e) {
+      log.warning('Delete local gallery dir failed: $localDirPath ($e)');
+    }
+  }
+
+  Future<void> _deleteImageInDisk(GalleryImage image, {int? gid}) async {
     String? storedPath = image.path;
     if (isGoogleDriveCloudPath(storedPath)) {
       storedPath = googleDriveUploadService.resolveMountedPathForCloudPath(storedPath, gid: gid);
       if (storedPath == null) {
         return;
       }
+    } else {
+      storedPath = googleDriveUploadService.resolveMountedDriveAbsolutePath(storedPath) ?? storedPath;
     }
     final String path = storedPath ?? '';
+    if (path.isEmpty) {
+      return;
+    }
     try {
-      io.File file = io.File(resolveGalleryImageAbsolutePath(path));
-      if (!file.existsSync()) {
+      final String resolved = resolveGalleryImageAbsolutePath(path, gid: gid);
+      if (!isLocalStoragePathAvailable(resolved)) {
         return;
       }
-      file.deleteSync();
-    } on Exception catch (e) {
+      final io.File file = io.File(resolved);
+      if (await file.exists().timeout(const Duration(seconds: 20))) {
+        await file.delete().timeout(const Duration(seconds: 60));
+      }
+    } catch (e) {
       log.error('Delete image in disk error', e);
       log.uploadError(e);
     }

@@ -14,6 +14,7 @@ import '../../../../mixin/scroll_to_top_state_mixin.dart';
 import '../../../../mixin/update_global_gallery_status_logic_mixin.dart';
 import '../../../../service/gallery_download_service.dart';
 import '../../../../service/local_config_service.dart';
+import '../../../../service/log.dart';
 import '../../../../widget/eh_alert_dialog.dart';
 import '../../mixin/basic/multi_select/multi_select_download_page_logic_mixin.dart';
 import '../../mixin/basic/multi_select/multi_select_download_page_state_mixin.dart';
@@ -115,9 +116,13 @@ class GalleryListDownloadPageLogic extends GetxController
       }
     }
 
-    state.groupedListController.removeElement(gallery).then((_) {
+    state.groupedListController.removeElement(gallery).then((_) async {
       state.selectedGids.remove(gallery.gid);
-      downloadService.deleteGallery(gallery, deleteImages: deleteImages, isManual: true);
+      try {
+        await downloadService.deleteGallery(gallery, deleteImages: deleteImages, isManual: true);
+      } catch (e, stack) {
+        log.error('Delete downloaded gallery failed, gid=${gallery.gid}', e, stack);
+      }
       updateGlobalGalleryStatus();
     });
   }

@@ -267,10 +267,17 @@ class _EHImageState extends State<EHImage> {
             widget.galleryImage.downloadStatus == DownloadStatus.downloaded
         ? googleDriveUploadService.resolveMountedPathForLegacyLocalPath(storedPath)
         : null;
-    final bool usesCloudDirectRead = isCloudDirect || legacyCloudMountedPath != null;
+    /// 云端直存写入 DB 的是挂载盘绝对路径（G:\...），不是 gdrive: 前缀也不是旧 download\
+    /// 相对路径；已下载图片必须同样走云端直读缓存，不能落回 buildFileImage 直接同步读挂载盘。
+    final String? mountedDriveAbsolutePath = !isCloudDirect &&
+            widget.galleryImage.downloadStatus == DownloadStatus.downloaded
+        ? googleDriveUploadService.resolveMountedDriveAbsolutePath(storedPath)
+        : null;
+    final bool usesCloudDirectRead =
+        isCloudDirect || legacyCloudMountedPath != null || mountedDriveAbsolutePath != null;
     final String? resolvedMountedPath = isCloudDirect
         ? googleDriveUploadService.resolveMountedPathForCloudPath(storedPath, gid: widget.galleryGid)
-        : legacyCloudMountedPath;
+        : (legacyCloudMountedPath ?? mountedDriveAbsolutePath);
     if (usesCloudDirectRead && resolvedMountedPath != null) {
       _cloudResolveRetryCount = 0;
     }

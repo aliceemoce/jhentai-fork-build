@@ -246,9 +246,38 @@ class GoogleDriveUploadService with JHLifeCircleBeanErrorCatch implements JHLife
   /// `download\<gallery>\<file>` ↔ `<mountRoot>/<folderName>/<gallery>/<file>`）。
   /// 云端直存模式下挂载盘才是权威存储，本地下载目录可能是指向离线 SMB 的符号链接。
   /// 纯字符串计算，**禁止**对挂载盘或本地目录做任何文件系统探测。
+  /// 判断存储路径是否已经是挂载盘（如 `G:\`）下的绝对路径，是则返回规范化后的路径。
+  ///
+  /// 云端直存把图片写入 [GoogleDriveSetting.mountRootPath] 下的真实文件并直接把绝对路径存进
+  /// DB（例：`G:\H盘/aliceemoce/jhentai/download\<gid - title>\0.webp`）。这类路径之前被
+  /// 当成普通本地文件，绕过云端直读缓存、直接同步读 rclone WinFsp 盘，导致下载页/阅读页
+  /// 封面整片加载不出来。这里只做纯字符串判断，不碰文件系统。
+  String? resolveMountedDriveAbsolutePath(String? storedPath) {
+    if (storedPath == null || storedPath.isEmpty || isGoogleDriveCloudPath(storedPath)) {
+      return null;
+    }
+    final String rootRaw = googleDriveSetting.mountRootPath.value.trim();
+    if (rootRaw.isEmpty) {
+      return null;
+    }
+    final String normalized = p.windows.normalize(storedPath);
+    final String root = p.windows.normalize(rootRaw);
+    if (!p.windows.isAbsolute(normalized) || !p.windows.isAbsolute(root)) {
+      return null;
+    }
+    if (p.windows.equals(root, normalized) || p.windows.isWithin(root, normalized)) {
+      return normalized;
+    }
+    return null;
+  }
+
   String? resolveMountedPathForLegacyLocalPath(String? storedPath, {String? downloadRootPath}) {
     if (storedPath == null || storedPath.isEmpty || isGoogleDriveCloudPath(storedPath)) {
       return null;
+    }
+    final String? mountedAbsolute = resolveMountedDriveAbsolutePath(storedPath);
+    if (mountedAbsolute != null) {
+      return mountedAbsolute;
     }
     final String normalized = storedPath.replaceAll('\\', '/');
     String? relative;

@@ -14,6 +14,7 @@ import '../network/eh_request.dart';
 import '../service/archive_download_service.dart';
 import '../service/gallery_download/download_path_resolver.dart';
 import '../service/gallery_download_service.dart';
+import '../service/google_drive_upload_service.dart';
 import '../service/local_config_service.dart';
 import '../service/local_gallery_service.dart';
 import '../service/log.dart';
@@ -37,6 +38,11 @@ bool isThirdPartyViewerUsableForDownloadedGallery(GalleryDownloadedData gallery)
 
   final List<GalleryImage?> images = galleryDownloadService.galleryDownloadInfos[gallery.gid]?.images ?? const <GalleryImage?>[];
   if (!hasOnlyLocalGalleryImagePaths(images.map((GalleryImage? image) => image?.path))) {
+    return false;
+  }
+  /// 云端直存写入的是挂载盘绝对路径（G:\...），不是本地下载目录，不能交给第三方阅读器。
+  if (images.any((GalleryImage? image) =>
+      googleDriveUploadService.resolveMountedDriveAbsolutePath(image?.path) != null)) {
     return false;
   }
 

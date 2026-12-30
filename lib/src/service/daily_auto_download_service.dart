@@ -64,9 +64,11 @@ class DailyAutoDownloadService with JHLifeCircleBeanErrorCatch implements JHLife
   Future<void> doAfterBeanReady() async {
     _scheduleTimer?.cancel();
     if (GetPlatform.isWindows) {
-      final err = await WindowsDailyAutoDownloadTaskSync.syncScheduleTime(
-        dailyAutoDownloadSetting.scheduleTimeLocal.value,
-      );
+      final String? err = dailyAutoDownloadSetting.enabled.value
+          ? await WindowsDailyAutoDownloadTaskSync.syncScheduleTime(
+              dailyAutoDownloadSetting.scheduleTimeLocal.value,
+            )
+          : await WindowsDailyAutoDownloadTaskSync.removeScheduleTime();
       if (err != null) {
         log.warning('Startup Windows daily task sync failed: $err');
       }

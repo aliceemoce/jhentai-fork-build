@@ -176,8 +176,16 @@ Future<void> main(List<String> args) async {
 
   // F121：固定入口 exe（release 目录）启动时先看 `current.json` 指向的版本目录；
   // 指向别的目录就把启动参数原样转交给那个版本的 exe，自己退出。
-  if (Platform.isWindows && !jhHeadlessCliMode && !GetPlatform.isWeb) {
-    if (await dispatchToCurrentSelfUpdateVersion(args)) {
+  // F126：headless CLI（如计划任务 --daily-auto-download）同样要转发到当前版本并等其退出，
+  // 否则入口会运行 entry 内旧副本，自更新后计划任务一直跑旧代码。
+  if (Platform.isWindows && !GetPlatform.isWeb) {
+    if (jhHeadlessCliMode) {
+      final int? forwardedExitCode = await forwardCliToCurrentSelfUpdateVersion(args);
+      if (forwardedExitCode != null) {
+        log.info('Self-update: forwarded headless CLI launch to current version directory (exit=$forwardedExitCode).');
+        exit(forwardedExitCode);
+      }
+    } else if (await dispatchToCurrentSelfUpdateVersion(args)) {
       log.info('Self-update: dispatched launch to current version directory.');
       exit(0);
     }
@@ -423,6 +431,12 @@ Future<bool> _handleCliMode(List<String> args) async {
   final runDailyAutoDownload = args.contains('--daily-auto-download');
   if (!runDailyAutoDownload) {
     return false;
+  }
+
+  /// 开关关闭后，即使系统里还残留旧计划任务（或用户手动带参数启动）也不能再执行每日下载。
+  if (!dailyAutoDownloadSetting.enabled.value) {
+    log.info('Daily auto download CLI skipped: dailyAutoDownloadSetting.enabled=false');
+    return true;
   }
 
   if (await _shouldSkipDailyAutoDownloadCli()) {

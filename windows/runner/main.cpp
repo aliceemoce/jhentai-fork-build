@@ -1,5 +1,6 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <shobjidl.h>
 #include <windows.h>
 
 #include "flutter_window.h"
@@ -7,6 +8,11 @@
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // F126：固定入口 exe 与自更新 versions\<版本>\jhentai.exe 路径不同，Windows 默认按
+  // 可执行文件路径分组任务栏图标，导致固定图标与运行窗口分成两个图标。设置显式 AUMID
+  // 并与快捷方式写入同一值，让所有版本目录的窗口归到同一个任务栏/固定入口图标下。
+  ::SetCurrentProcessExplicitAppUserModelID(L"top.jtmonster.jhentai.desktop");
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {

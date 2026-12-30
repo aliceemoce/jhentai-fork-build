@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -519,6 +520,49 @@ SelfUpdateHandoff? parseSelfUpdateHandoffArg(List<String> args) {
 
 List<String> stripSelfUpdateHandoffArg(List<String> args) {
   return args.where((String arg) => !arg.startsWith(selfUpdateHandoffArgPrefix)).toList();
+}
+
+/// 固定入口 exe 以 headless CLI 参数（如 --daily-auto-download）启动时，把参数转交给
+/// current.json 指向的版本 exe 并等待其退出，返回子进程退出码；未发生转交返回 null。
+Future<int?> forwardCliToCurrentSelfUpdateVersion(List<String> args, {String? dataRoot}) async {
+  if (!Platform.isWindows) {
+    return null;
+  }
+  try {
+    final SelfUpdateService service = SelfUpdateService(rootPath: dataRoot);
+    final SelfUpdateCurrent? current = service.readCurrent();
+    if (current == null) {
+      return null;
+    }
+    final String dir = current.directory.trim();
+    if (dir.isEmpty) {
+      return null;
+    }
+    if (sameFilePath(p.dirname(Platform.resolvedExecutable), dir)) {
+      return null;
+    }
+    final String targetExe = p.join(dir, selfUpdateWindowsExeName);
+    if (!File(targetExe).existsSync()) {
+      return null;
+    }
+    try {
+      final Process process = await Process.start(
+        targetExe,
+        args,
+        workingDirectory: dir,
+        mode: ProcessStartMode.detachedWithStdio,
+      );
+      unawaited(process.stdout.drain<void>());
+      unawaited(process.stderr.drain<void>());
+      return await process.exitCode;
+    } catch (e) {
+      /// 已确认应转发但启动目标版本失败：返回非 0，避免旧入口副本继续跑过期 CLI 逻辑。
+      log.warning('Self-update CLI forward failed: $targetExe ($e)');
+      return 1;
+    }
+  } catch (_) {
+    return null;
+  }
 }
 
 /// 固定入口 exe 启动时读 `current.json`：指向别的版本目录就把参数原样交给那个版本的 exe。

@@ -12,6 +12,10 @@ String resolveGalleryImageAbsolutePath(String storedPath, {int? gid}) {
   if (isGoogleDriveCloudPath(storedPath)) {
     return googleDriveUploadService.resolveMountedPathForCloudPath(storedPath, gid: gid) ?? storedPath;
   }
+  final String? mountedDrivePath = googleDriveUploadService.resolveMountedDriveAbsolutePath(storedPath);
+  if (mountedDrivePath != null) {
+    return mountedDrivePath;
+  }
   if (galleryDownloadService.isCloudDirectDownloadActive) {
     final String? mounted = googleDriveUploadService.resolveMountedPathForLegacyLocalPath(storedPath);
     if (mounted != null) {
@@ -50,6 +54,10 @@ bool galleryImageFileExists(String? storedPath, {int? gid}) {
       return false;
     }
     return galleryDownloadService.isLocalStoragePathAvailable(resolved);
+  }
+  if (googleDriveUploadService.resolveMountedDriveAbsolutePath(storedPath) != null) {
+    /// 云端直存绝对路径（G:\...）同样在 rclone 挂载盘上，纯内存判定即可，禁止同步探盘。
+    return true;
   }
   if (galleryDownloadService.isCloudDirectDownloadActive) {
     /// 旧 `download\...` 记录在挂载盘同一相对路径下有文件；纯内存映射成功即可按云端直读挂封面，
