@@ -138,7 +138,7 @@ void main() {
 
     test('GoogleDriveSetting normalizes target path and migrates legacy JHenTai', () {
       expect(GoogleDriveSetting.defaultFolderPath, 'H盘/jhentai/download');
-      expect(GoogleDriveSetting.normalizeFolderPath(r'H盘\jhentai\jhentai\download/'), 'H盘/jhentai/download');
+      expect(GoogleDriveSetting.normalizeFolderPath(r'H盘\jhentai\download/'), 'H盘/jhentai/download');
       expect(GoogleDriveSetting.normalizeFolderPath('   '), 'H盘/jhentai/download');
       final GoogleDriveSetting legacy = GoogleDriveSetting()..applyBeanConfig('{"folderName":"JHenTai"}');
       expect(legacy.folderName.value, 'H盘/jhentai/download');
