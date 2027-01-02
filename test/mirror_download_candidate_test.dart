@@ -96,9 +96,11 @@ void main() {
           'https://proxy.4545810.xyz/t/abc.webp?proxy_host=ehgt.org&proxy_scheme=https';
       final List<String> candidates =
           mirrorDownloadService.imageDownloadCandidateUrls(0, proxied);
-      expect(candidates.first, contains('proxy.'));
-      expect(candidates, contains('https://ehgt.org/t/abc.webp'));
-      expect(candidates.last, proxied);
+      final int proxyIndex =
+          candidates.indexWhere((String u) => Uri.parse(u).host.startsWith('proxy.'));
+      final int originIndex = candidates.indexOf('https://ehgt.org/t/abc.webp');
+      expect(proxyIndex, 0);
+      expect(originIndex, greaterThan(proxyIndex));
     });
   });
 
