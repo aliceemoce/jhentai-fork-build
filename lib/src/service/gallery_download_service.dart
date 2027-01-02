@@ -3462,7 +3462,7 @@ class GalleryDownloadService extends GetxController
     };
   }
 
-  /// F127: 云端直存取字节：原始直链优先，镜像代理作为失败回退。
+  /// F127/F130: 云端直存取字节：镜像图片代理（直连出口）优先，原始直链作为回退。
   ///
   /// 历史库中图片 URL 已改写成单点 `proxy.4545810.xyz`，候选列表会先反解出
   /// 原始 H@H 链接；单候选失败不会丢掉整张图，而是切到下一个候选。
@@ -3539,7 +3539,7 @@ class GalleryDownloadService extends GetxController
     Error.throwWithStackTrace(lastError ?? StateError('no download candidate'), lastStack ?? StackTrace.current);
   }
 
-  /// F127: 本地模式下载到文件：同一份候选列表，候选失败自动切换。
+  /// F127/F130: 本地模式下载到文件：同一份候选列表，候选失败自动切换。
   Future<Response> _downloadToFileWithMirrorFallback(
     GalleryDownloadedData gallery,
     GalleryImage image,

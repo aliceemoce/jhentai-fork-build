@@ -1193,8 +1193,10 @@ class MirrorDownloadService {
     return keptRaw.isEmpty ? base : '$base?${keptRaw.join('&')}';
   }
 
-  /// F127：图片下载/阅读候选地址。原始直链优先，随后是放行该目标域的
-  /// 已启用镜像图片代理，最后保留库中旧代理地址兜底；去重且保持顺序。
+  /// F130：图片下载/阅读候选地址。放行该目标域的已启用镜像图片代理（走
+  /// directPort 直连出口）优先，原始直链作为最后回退，库中旧代理地址收尾。
+  /// F127/F128 曾把原始直链放到第 0 位，导致在线图片全部先走原站直链、
+  /// 经 Clash 出口，镜像回退因"没失败"永不触发；F130 恢复镜像优先。
   List<String> imageDownloadCandidateUrls(
     int gid,
     String imageUrl, {
@@ -1207,18 +1209,18 @@ class MirrorDownloadService {
     final String? unwrapped = unwrapMirrorImageProxyUrl(trimmed);
     final String origin =
         (unwrapped != null && unwrapped.isNotEmpty) ? unwrapped : trimmed;
-    final List<String> candidates = <String>[origin];
+    final List<String> candidates = <String>[];
     if (!allowProxy) {
-      return candidates;
+      return <String>[origin];
     }
     final Uri? originUri = Uri.tryParse(origin);
     final String host = originUri?.host.toLowerCase() ?? '';
     if (originUri == null || host.isEmpty) {
-      return candidates;
+      return <String>[origin];
     }
     for (final MirrorSiteConfig mirror in mirrorDownloadSetting.enabledMirrors) {
       if (isMirrorHostedImageUrl(origin, mirror.baseUrl)) {
-        return candidates;
+        return <String>[origin];
       }
     }
     final List<String> bases = <String>[];
@@ -1240,6 +1242,9 @@ class MirrorDownloadService {
       if (proxied != null && !candidates.contains(proxied)) {
         candidates.add(proxied);
       }
+    }
+    if (!candidates.contains(origin)) {
+      candidates.add(origin);
     }
     if (unwrapped != null && trimmed != origin && !candidates.contains(trimmed)) {
       candidates.add(trimmed);

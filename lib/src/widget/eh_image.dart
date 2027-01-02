@@ -325,8 +325,8 @@ class _EHImageState extends State<EHImage> {
   Widget buildNetworkImage(BuildContext context) {
     final String rawUrl = _replaceEXUrl(widget.galleryImage.url);
     final bool useReadCache = widget.enableReadDiskCache;
-    // F128: 所有在线图片（阅读大图、详情页封面/缩略图、列表封面）统一走候选列表：
-    // 原始直链优先，镜像图片代理作为失败回退；旧的已改写代理 URL 会先反解回直链。
+    // F130: 所有在线图片（阅读大图、详情页封面/缩略图、列表封面）统一走候选列表：
+    // 放行该目标域的镜像图片代理（直连出口）优先，原始直链作为失败回退。
     final List<String> networkCandidates = mirrorDownloadService.imageDownloadCandidateUrls(
       widget.galleryGid ?? 0,
       rawUrl,

@@ -49,31 +49,30 @@ void main() {
       ];
     });
 
-    test('旧库存代理地址：第一候选必须是原始 H@H 直链，其次是放行 H@H 的镜像代理', () {
+    test('旧库存代理地址：第一候选必须是放行 H@H 的镜像代理，原始直链排在其后', () {
       mirrorDownloadService.noteServingMirror(4371996, 'moonchan');
       const String proxied =
           'https://proxy.4545810.xyz/h/abc-1/51.jpg?proxy_host=node.hath.network%3A1410&proxy_scheme=https';
       final List<String> candidates =
           mirrorDownloadService.imageDownloadCandidateUrls(4371996, proxied);
-      expect(candidates.first, startsWith('https://node.hath.network:1410/h/abc-1/51.jpg'));
+      expect(candidates.first, startsWith('https://proxy.4545810.xyz/h/abc-1/51.jpg'));
       expect(candidates, contains(proxied));
-      expect(
-        candidates.any((String u) => Uri.parse(u).host == 'proxy.4545810.xyz'),
-        isTrue,
-      );
+      final int originIndex = candidates.indexOf('https://node.hath.network:1410/h/abc-1/51.jpg');
+      expect(originIndex, greaterThan(0));
+      expect(originIndex, lessThan(candidates.length));
       expect(
         candidates.any((String u) => Uri.parse(u).host == 'proxy.moonchan.xyz'),
         isFalse,
       );
     });
 
-    test('原始 H@H 地址：直链优先并追加镜像代理回退', () {
+    test('原始 H@H 地址：镜像代理优先，原始直链作为最后回退', () {
       const String origin = 'https://abc.hath.network/h/x/1.webp';
       final List<String> candidates =
           mirrorDownloadService.imageDownloadCandidateUrls(4371996, origin);
-      expect(candidates.first, origin);
+      expect(candidates.first, contains('proxy.4545810.xyz'));
+      expect(candidates.last, origin);
       expect(candidates.length, greaterThan(1));
-      expect(candidates[1], contains('proxy.4545810.xyz'));
     });
 
     test('关闭代理候选时只返回原始直链', () {
@@ -92,13 +91,14 @@ void main() {
       );
     });
 
-    test('展示图 gid=0 同样原始直链优先并提供镜像回退', () {
+    test('展示图 gid=0 同样镜像代理优先、原始直链回退', () {
       const String proxied =
           'https://proxy.4545810.xyz/t/abc.webp?proxy_host=ehgt.org&proxy_scheme=https';
       final List<String> candidates =
           mirrorDownloadService.imageDownloadCandidateUrls(0, proxied);
-      expect(candidates.first, 'https://ehgt.org/t/abc.webp');
-      expect(candidates, contains(proxied));
+      expect(candidates.first, contains('proxy.'));
+      expect(candidates, contains('https://ehgt.org/t/abc.webp'));
+      expect(candidates.last, proxied);
     });
   });
 
